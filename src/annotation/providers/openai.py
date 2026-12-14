@@ -9,8 +9,13 @@ from dataclasses import replace
 from typing import Any, Generic, TypeVar
 
 from openai import (
-    OpenAI, RateLimitError, APITimeoutError, APIConnectionError,
-    InternalServerError, AuthenticationError, PermissionDeniedError,
+    OpenAI,
+    RateLimitError,
+    APITimeoutError,
+    APIConnectionError,
+    InternalServerError,
+    AuthenticationError,
+    PermissionDeniedError,
 )
 from pydantic import BaseModel, ValidationError
 import httpx
@@ -24,7 +29,7 @@ from .models import (
     StructuredGenerationRequest,
     StructuredGenerationResponse,
 )
-from .call_log import log_model_call
+from .call_log import ModelCallRequest, ModelCallResult, write_model_call
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -113,14 +118,26 @@ class _OpenAIBase(Generic[T]):
             text = response.choices[0].message.content or ""
             reasoning_output = getattr(response.choices[0].message, "reasoning_content", None)
             usage = _usage(response)
-            log_model_call(
-                provider=self.provider, model=self.model, base_url=self.base_url,
-                request_type="generate", metadata=request.metadata, prompt=request.prompt,
-                system_prompt=request.system_prompt, max_output_tokens=request.max_output_tokens,
-                temperature=request.temperature, output=text, usage=usage,
-                duration_ms=_duration_ms(started), finish_reason=_finish_reason(response),
-                thinking=self.thinking,
-                reasoning_output=reasoning_output,
+            write_model_call(
+                ModelCallRequest(
+                    provider=self.provider,
+                    model=self.model,
+                    base_url=self.base_url,
+                    request_type="generate",
+                    metadata=request.metadata,
+                    prompt=request.prompt,
+                    system_prompt=request.system_prompt,
+                    max_output_tokens=request.max_output_tokens,
+                    temperature=request.temperature,
+                    thinking=self.thinking,
+                ),
+                ModelCallResult(
+                    output=text,
+                    usage=usage,
+                    duration_ms=_duration_ms(started),
+                    finish_reason=_finish_reason(response),
+                    reasoning_output=reasoning_output,
+                ),
             )
             return GenerationResponse(
                 text=text,
@@ -133,12 +150,22 @@ class _OpenAIBase(Generic[T]):
             )
         except Exception as exc:  # SDK exceptions vary between compatible servers.
             error = _normalize_error(exc)
-            log_model_call(
-                provider=self.provider, model=self.model, base_url=self.base_url,
-                request_type="generate", metadata=request.metadata, prompt=request.prompt,
-                system_prompt=request.system_prompt, max_output_tokens=request.max_output_tokens,
-                temperature=request.temperature, duration_ms=_duration_ms(started),
-                thinking=self.thinking, status="error", error=str(error),
+            write_model_call(
+                ModelCallRequest(
+                    provider=self.provider,
+                    model=self.model,
+                    base_url=self.base_url,
+                    request_type="generate",
+                    metadata=request.metadata,
+                    prompt=request.prompt,
+                    system_prompt=request.system_prompt,
+                    max_output_tokens=request.max_output_tokens,
+                    temperature=request.temperature,
+                    thinking=self.thinking,
+                ),
+                ModelCallResult(
+                    duration_ms=_duration_ms(started), status="error", error=str(error)
+                ),
             )
             raise error from exc
 
@@ -174,16 +201,31 @@ class _OpenAIBase(Generic[T]):
                 error = ProviderError(
                     "structured response truncated at output token limit; "
                     "increase the configured output limit or split the task before retrying",
-                    category="truncation", raw_output=raw_text,
+                    category="truncation",
+                    raw_output=raw_text,
                 )
-                log_model_call(
-                    provider=self.provider, model=self.model, base_url=self.base_url,
-                    request_type="generate_structured", metadata=request.metadata,
-                    prompt=request.prompt, system_prompt=request.system_prompt,
-                    max_output_tokens=request.max_output_tokens, temperature=request.temperature,
-                    output=raw_text, usage=_usage(response), duration_ms=_duration_ms(started),
-                    finish_reason="length", thinking=self.thinking,
-                    reasoning_output=reasoning_output, status="error", error=str(error),
+                write_model_call(
+                    ModelCallRequest(
+                        provider=self.provider,
+                        model=self.model,
+                        base_url=self.base_url,
+                        request_type="generate_structured",
+                        metadata=request.metadata,
+                        prompt=request.prompt,
+                        system_prompt=request.system_prompt,
+                        max_output_tokens=request.max_output_tokens,
+                        temperature=request.temperature,
+                        thinking=self.thinking,
+                    ),
+                    ModelCallResult(
+                        output=raw_text,
+                        usage=_usage(response),
+                        duration_ms=_duration_ms(started),
+                        finish_reason="length",
+                        reasoning_output=reasoning_output,
+                        status="error",
+                        error=str(error),
+                    ),
                 )
                 raise error
             try:
@@ -194,28 +236,52 @@ class _OpenAIBase(Generic[T]):
                     category="schema",
                     raw_output=raw_text,
                 )
-                log_model_call(
-                    provider=self.provider, model=self.model, base_url=self.base_url,
-                    request_type="generate_structured", metadata=request.metadata,
-                    prompt=request.prompt, system_prompt=request.system_prompt,
-                    max_output_tokens=request.max_output_tokens, temperature=request.temperature,
-                    output=raw_text, usage=_usage(response), duration_ms=_duration_ms(started),
-                    finish_reason=_finish_reason(response), thinking=self.thinking,
-                    reasoning_output=reasoning_output,
-                    status="schema_error",
-                    error=str(error),
+                write_model_call(
+                    ModelCallRequest(
+                        provider=self.provider,
+                        model=self.model,
+                        base_url=self.base_url,
+                        request_type="generate_structured",
+                        metadata=request.metadata,
+                        prompt=request.prompt,
+                        system_prompt=request.system_prompt,
+                        max_output_tokens=request.max_output_tokens,
+                        temperature=request.temperature,
+                        thinking=self.thinking,
+                    ),
+                    ModelCallResult(
+                        output=raw_text,
+                        usage=_usage(response),
+                        duration_ms=_duration_ms(started),
+                        finish_reason=_finish_reason(response),
+                        reasoning_output=reasoning_output,
+                        status="schema_error",
+                        error=str(error),
+                    ),
                 )
                 raise error from exc
             usage = _usage(response)
-            log_model_call(
-                provider=self.provider, model=self.model, base_url=self.base_url,
-                request_type="generate_structured", metadata=request.metadata,
-                prompt=request.prompt, system_prompt=request.system_prompt,
-                max_output_tokens=request.max_output_tokens, temperature=request.temperature,
-                output=raw_text, parsed_output=value.model_dump(mode="json"), usage=usage,
-                duration_ms=_duration_ms(started), finish_reason=_finish_reason(response),
-                thinking=self.thinking,
-                reasoning_output=reasoning_output,
+            write_model_call(
+                ModelCallRequest(
+                    provider=self.provider,
+                    model=self.model,
+                    base_url=self.base_url,
+                    request_type="generate_structured",
+                    metadata=request.metadata,
+                    prompt=request.prompt,
+                    system_prompt=request.system_prompt,
+                    max_output_tokens=request.max_output_tokens,
+                    temperature=request.temperature,
+                    thinking=self.thinking,
+                ),
+                ModelCallResult(
+                    output=raw_text,
+                    parsed_output=value.model_dump(mode="json"),
+                    usage=usage,
+                    duration_ms=_duration_ms(started),
+                    finish_reason=_finish_reason(response),
+                    reasoning_output=reasoning_output,
+                ),
             )
             return StructuredGenerationResponse(
                 value=value,
@@ -231,13 +297,25 @@ class _OpenAIBase(Generic[T]):
             raise
         except Exception as exc:
             error = _normalize_error(exc)
-            log_model_call(
-                provider=self.provider, model=self.model, base_url=self.base_url,
-                request_type="generate_structured", metadata=request.metadata,
-                prompt=request.prompt, system_prompt=request.system_prompt,
-                max_output_tokens=request.max_output_tokens, temperature=request.temperature,
-                output=raw_text, duration_ms=_duration_ms(started), thinking=self.thinking,
-                status="error", error=str(error),
+            write_model_call(
+                ModelCallRequest(
+                    provider=self.provider,
+                    model=self.model,
+                    base_url=self.base_url,
+                    request_type="generate_structured",
+                    metadata=request.metadata,
+                    prompt=request.prompt,
+                    system_prompt=request.system_prompt,
+                    max_output_tokens=request.max_output_tokens,
+                    temperature=request.temperature,
+                    thinking=self.thinking,
+                ),
+                ModelCallResult(
+                    output=raw_text,
+                    duration_ms=_duration_ms(started),
+                    status="error",
+                    error=str(error),
+                ),
             )
             raise error from exc
 
@@ -260,23 +338,43 @@ class _OpenAIBase(Generic[T]):
                 if text:
                     output_parts.append(text)
                     yield ModelEvent(type="token", text=text)
-            log_model_call(
-                provider=self.provider, model=self.model, base_url=self.base_url,
-                request_type="stream", metadata=request.metadata, prompt=request.prompt,
-                system_prompt=request.system_prompt, max_output_tokens=request.max_output_tokens,
-                temperature=request.temperature, output="".join(output_parts),
-                duration_ms=_duration_ms(started), thinking=self.thinking,
+            write_model_call(
+                ModelCallRequest(
+                    provider=self.provider,
+                    model=self.model,
+                    base_url=self.base_url,
+                    request_type="stream",
+                    metadata=request.metadata,
+                    prompt=request.prompt,
+                    system_prompt=request.system_prompt,
+                    max_output_tokens=request.max_output_tokens,
+                    temperature=request.temperature,
+                    thinking=self.thinking,
+                ),
+                ModelCallResult(output="".join(output_parts), duration_ms=_duration_ms(started)),
             )
             yield ModelEvent(type="done")
         except Exception as exc:
             error = _normalize_error(exc)
-            log_model_call(
-                provider=self.provider, model=self.model, base_url=self.base_url,
-                request_type="stream", metadata=request.metadata, prompt=request.prompt,
-                system_prompt=request.system_prompt, max_output_tokens=request.max_output_tokens,
-                temperature=request.temperature, output="".join(output_parts),
-                duration_ms=_duration_ms(started), thinking=self.thinking,
-                status="error", error=str(error),
+            write_model_call(
+                ModelCallRequest(
+                    provider=self.provider,
+                    model=self.model,
+                    base_url=self.base_url,
+                    request_type="stream",
+                    metadata=request.metadata,
+                    prompt=request.prompt,
+                    system_prompt=request.system_prompt,
+                    max_output_tokens=request.max_output_tokens,
+                    temperature=request.temperature,
+                    thinking=self.thinking,
+                ),
+                ModelCallResult(
+                    output="".join(output_parts),
+                    duration_ms=_duration_ms(started),
+                    status="error",
+                    error=str(error),
+                ),
             )
             raise error from exc
 

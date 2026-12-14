@@ -45,7 +45,7 @@ def test_three_stages_overlap_tasks_and_keep_output_order(monkeypatch, workers):
 
     monkeypatch.setattr(runtime, "build_content_reflection_subgraph", tracked_build)
     monkeypatch.setattr(runtime, "generate_quiz_artifact", observe("quiz", runtime.generate_quiz_artifact))
-    monkeypatch.setattr(fact_check, "_check_unit", observe("fact", fact_check._check_unit))
+    monkeypatch.setattr(fact_check, "check_fact_unit", observe("fact", fact_check.check_fact_unit))
     result = run_minimal_workflow(provider=OfflineFixtureProvider(), run_id=f"parallel-{uuid.uuid4().hex[:8]}")
     task_ids = [task.task_id for task in result["content_tasks"]]
     assert calls == {"content": 6, "quiz": 6, "fact": 6}

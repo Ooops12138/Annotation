@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -42,8 +42,12 @@ from annotation.workflow.persistence import persist_workflow_snapshots
 from annotation.workflow.helpers import default_pdf
 from annotation.artifact_storage import run_directory, execution_lock
 from annotation.persistence import PersistenceRepository
-from annotation.run_state import (publish_run_progress, update_run_progress,
-                                  workflow_run_metadata, workflow_run_status)
+from annotation.run_state import (
+    publish_run_progress,
+    update_run_progress,
+    workflow_run_metadata,
+    workflow_run_status,
+)
 
 
 NODES = {
@@ -86,9 +90,7 @@ def next_blueprint_route(state: WorkflowState) -> str:
 
 
 def next_content_route(state: WorkflowState) -> str:
-    return {"accepted": "accept", "blocked": "block"}.get(
-        state.get("content_loop_status"), "fail"
-    )
+    return {"accepted": "accept", "blocked": "block"}.get(state.get("content_loop_status"), "fail")
 
 
 def next_planning_route(state: WorkflowState) -> str:
@@ -180,8 +182,12 @@ def tracked_node(
     return update
 
 
-def _invoke_node(ctx: WorkflowContext, node: Callable[..., Any], state: WorkflowState,
-                 runtime: Runtime[RunResources]) -> dict[str, Any]:
+def _invoke_node(
+    ctx: WorkflowContext,
+    node: Callable[..., Any],
+    state: WorkflowState,
+    runtime: Runtime[RunResources],
+) -> dict[str, Any]:
     if runtime.context is None:
         # Direct compiled-graph callers may opt out of cross-node client reuse.
         with RunResources() as resources:
@@ -205,12 +211,8 @@ def build_minimal_graph(
 ):
     model_provider = provider if provider is not None else create_provider_from_env()
     ctx = WorkflowContext(
-        provider=ControlledPort(model_provider, run_control)
-        if run_control
-        else model_provider,
-        blueprint_max_attempts=configured_blueprint_max_attempts(
-            blueprint_max_attempts
-        ),
+        provider=ControlledPort(model_provider, run_control) if run_control else model_provider,
+        blueprint_max_attempts=configured_blueprint_max_attempts(blueprint_max_attempts),
         content_max_attempts=configured_content_reflection_max_attempts(
             content_reflection_max_attempts
         ),
@@ -235,15 +237,43 @@ def build_minimal_graph(
     graph = StateGraph(WorkflowState, context_schema=RunResources)
     for name, module in NODES.items():
         function = getattr(module, name)
-        graph.add_node(
-            name, partial(tracked_node, ctx, name, function, progress_callback)
-        )
+        graph.add_node(name, partial(tracked_node, ctx, name, function, progress_callback))
     graph.add_edge(START, "ingest")
     for source, target in EDGES.items():
         graph.add_edge(source, target)
     for source, (route, targets) in CONDITIONAL_EDGES.items():
         graph.add_conditional_edges(source, route, targets)
     return graph.compile(checkpointer=checkpointer)
+
+
+@dataclass(frozen=True)
+class WorkflowInputs:
+    run_id: str = "run-demo-001"
+    blueprint: LearningBlueprint | None = None
+    pdf_path: str | Path | None = None
+    document_id: str | None = None
+    prompt_profile: str | None = None
+    run_title: str | None = None
+
+
+@dataclass(frozen=True)
+class WorkflowLimits:
+    blueprint_max_attempts: int | None = None
+    content_reflection_max_attempts: int | None = None
+    fact_check_max_corrections: int | None = None
+    fact_check_max_claims_per_unit: int | None = None
+    fact_check_web_enabled: bool | None = None
+    interactive_component_max_attempts: int | None = None
+
+
+@dataclass(frozen=True)
+class WorkflowExecution:
+    provider: ModelProvider | None = None
+    interactive_component_sandbox_runner: Callable[..., Any] | None = None
+    progress_callback: Callable[[str, WorkflowState, str], None] | None = None
+    run_control: RunControl | None = None
+    resume_checkpoint: dict[str, Any] | None = None
+    run_repository: PersistenceRepository | None = None
 
 
 def run_minimal_workflow(
@@ -267,6 +297,84 @@ def run_minimal_workflow(
     run_title: str | None = None,
     run_repository: PersistenceRepository | None = None,
 ) -> WorkflowState:
+    """Compatibility entrypoint for existing callers."""
+    return execute_workflow(
+        inputs=WorkflowInputs(
+            run_id=run_id,
+            blueprint=blueprint,
+            pdf_path=pdf_path,
+            document_id=document_id,
+            prompt_profile=prompt_profile,
+            run_title=run_title,
+        ),
+        limits=WorkflowLimits(
+            blueprint_max_attempts=blueprint_max_attempts,
+            content_reflection_max_attempts=content_reflection_max_attempts,
+            fact_check_max_corrections=fact_check_max_corrections,
+            fact_check_max_claims_per_unit=fact_check_max_claims_per_unit,
+            fact_check_web_enabled=fact_check_web_enabled,
+            interactive_component_max_attempts=interactive_component_max_attempts,
+        ),
+        execution=WorkflowExecution(
+            provider=provider,
+            interactive_component_sandbox_runner=interactive_component_sandbox_runner,
+            progress_callback=progress_callback,
+            run_control=run_control,
+            resume_checkpoint=resume_checkpoint,
+            run_repository=run_repository,
+        ),
+    )
+
+
+def _workflow_graph_input(
+    graph: Any,
+    config: dict[str, Any],
+    initial: WorkflowState,
+    resume_checkpoint: dict[str, Any] | None,
+):
+    if resume_checkpoint:
+        config = resume_checkpoint["config"]
+        snapshot = graph.get_state(config)
+        validate_prompt_profile(snapshot.values.get("prompt_profile"))
+        if not snapshot.next and snapshot.values.get("content_loop_status") in {
+            "failed",
+            "blocked",
+        }:
+            # Terminal diagnostic nodes have no pending next step. Re-enter the
+            # failed stage; accepted tasks are validated from the task store.
+            config = graph.update_state(
+                config,
+                {"errors": [], "workflow_status": "", "content_loop_status": ""},
+                as_node="prepare_content_tools",
+            )
+            snapshot = graph.get_state(config)
+        value = Command(resume=True) if any(task.interrupts for task in snapshot.tasks) else None
+    else:
+        value = initial
+    return config, value
+
+
+def execute_workflow(
+    inputs: WorkflowInputs, limits: WorkflowLimits, execution: WorkflowExecution
+) -> WorkflowState:
+    run_id = inputs.run_id
+    blueprint = inputs.blueprint
+    pdf_path = inputs.pdf_path
+    document_id = inputs.document_id
+    prompt_profile = inputs.prompt_profile
+    run_title = inputs.run_title
+    blueprint_max_attempts = limits.blueprint_max_attempts
+    content_reflection_max_attempts = limits.content_reflection_max_attempts
+    fact_check_max_corrections = limits.fact_check_max_corrections
+    fact_check_max_claims_per_unit = limits.fact_check_max_claims_per_unit
+    fact_check_web_enabled = limits.fact_check_web_enabled
+    interactive_component_max_attempts = limits.interactive_component_max_attempts
+    provider = execution.provider
+    interactive_component_sandbox_runner = execution.interactive_component_sandbox_runner
+    progress_callback = execution.progress_callback
+    run_control = execution.run_control
+    resume_checkpoint = execution.resume_checkpoint
+    run_repository = execution.run_repository
     source_path = str(pdf_path or default_pdf())
     if resume_checkpoint and resume_checkpoint.get("run_id") != run_id:
         raise ValueError("native resume must keep the original run_id")
@@ -275,12 +383,19 @@ def run_minimal_workflow(
         owned_repository = run_repository is None
         repo = run_repository if run_repository is not None else PersistenceRepository()
         try:
-            metadata = {"title": run_title or Path(source_path).stem, "pdf_path": source_path,
-                        "prompt_profile": prompt_profile}
+            metadata = {
+                "title": run_title or Path(source_path).stem,
+                "pdf_path": source_path,
+                "prompt_profile": prompt_profile,
+            }
             repo.create_run(run_id=run_id, metadata=metadata)
-            update_run_progress(repo, run_id, metadata=metadata,
-                                status="running" if owned_repository else None,
-                                clear_progress_keys=("stop_reason", "stop_requested"))
+            update_run_progress(
+                repo,
+                run_id,
+                metadata=metadata,
+                status="running" if owned_repository else None,
+                clear_progress_keys=("stop_reason", "stop_requested"),
+            )
             directory = run_directory(run_id, title=metadata["title"], pdf_path=source_path)
 
             def progress(stage, snapshot, phase):
@@ -317,38 +432,27 @@ def run_minimal_workflow(
                     interactive_component_sandbox_runner=interactive_component_sandbox_runner,
                     checkpointer=checkpointer,
                 )
-                if resume_checkpoint:
-                    config = resume_checkpoint["config"]
-                    snapshot = graph.get_state(config)
-                    validate_prompt_profile(snapshot.values.get("prompt_profile"))
-                    if not snapshot.next and snapshot.values.get('content_loop_status') in {'failed','blocked'}:
-                        # Terminal diagnostic nodes have no pending next step. Re-enter the
-                        # failed stage; accepted tasks are validated from the task store.
-                        config = graph.update_state(config,{'errors':[], 'workflow_status':'',
-                            'content_loop_status':''},as_node='prepare_content_tools')
-                        snapshot = graph.get_state(config)
-                    value = (
-                        Command(resume=True)
-                        if any(task.interrupts for task in snapshot.tasks)
-                        else None
-                    )
-                else:
-                    value = initial
+                config, value = _workflow_graph_input(graph, config, initial, resume_checkpoint)
                 state = graph.invoke(value, config, context=resources, durability="sync")
                 if state.get("__interrupt__"):
                     raise RunStopped("user_requested_stop")
                 if run_control:
                     run_control.raise_if_stopped()
                 persist_workflow_snapshots(state)
-                update_run_progress(repo, run_id, metadata=workflow_run_metadata(state),
-                                    status=workflow_run_status(state) if owned_repository else None,
-                                    provider=state.get("provider_metadata", {}).get("provider"),
-                                    model=state.get("provider_metadata", {}).get("model"))
+                update_run_progress(
+                    repo,
+                    run_id,
+                    metadata=workflow_run_metadata(state),
+                    status=workflow_run_status(state) if owned_repository else None,
+                    provider=state.get("provider_metadata", {}).get("provider"),
+                    model=state.get("provider_metadata", {}).get("model"),
+                )
                 return state
         except RunStopped as exc:
             if owned_repository:
-                update_run_progress(repo, run_id, {"stop_reason": str(exc)},
-                                    status="cancelled", error=str(exc))
+                update_run_progress(
+                    repo, run_id, {"stop_reason": str(exc)}, status="cancelled", error=str(exc)
+                )
             raise
         except Exception as exc:
             if owned_repository:

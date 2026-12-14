@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import json
 import logging
 import os
@@ -15,6 +17,32 @@ from annotation.config import STORAGE_DIR
 
 
 _LOCK = threading.Lock()
+
+
+@dataclass(frozen=True)
+class ModelCallRequest:
+    provider: str
+    model: str
+    base_url: str | None
+    request_type: str
+    metadata: Mapping[str, Any]
+    prompt: str
+    system_prompt: str | None
+    max_output_tokens: int | None
+    temperature: float | None
+    thinking: str | None = None
+
+
+@dataclass(frozen=True)
+class ModelCallResult:
+    output: str = ""
+    parsed_output: Any | None = None
+    reasoning_output: str | None = None
+    usage: Mapping[str, int] | None = None
+    duration_ms: int | None = None
+    finish_reason: str | None = None
+    status: str = "success"
+    error: str | None = None
 
 
 def log_model_call(
@@ -38,11 +66,52 @@ def log_model_call(
     status: str = "success",
     error: str | None = None,
 ) -> None:
-    """Append one complete provider interaction to a local JSONL file.
+    """Compatibility entrypoint for existing callers."""
+    return write_model_call(
+        request=ModelCallRequest(
+            provider=provider,
+            model=model,
+            base_url=base_url,
+            request_type=request_type,
+            metadata=metadata,
+            prompt=prompt,
+            system_prompt=system_prompt,
+            max_output_tokens=max_output_tokens,
+            temperature=temperature,
+            thinking=thinking,
+        ),
+        result=ModelCallResult(
+            output=output,
+            parsed_output=parsed_output,
+            reasoning_output=reasoning_output,
+            usage=usage,
+            duration_ms=duration_ms,
+            finish_reason=finish_reason,
+            status=status,
+            error=error,
+        ),
+    )
 
-    The request payload is intentionally limited to model-call data. API keys
-    are never passed to this function and therefore never written to the log.
-    """
+
+def write_model_call(request: ModelCallRequest, result: ModelCallResult) -> None:
+    provider = request.provider
+    model = request.model
+    base_url = request.base_url
+    request_type = request.request_type
+    metadata = request.metadata
+    prompt = request.prompt
+    system_prompt = request.system_prompt
+    max_output_tokens = request.max_output_tokens
+    temperature = request.temperature
+    thinking = request.thinking
+    output = result.output
+    parsed_output = result.parsed_output
+    reasoning_output = result.reasoning_output
+    usage = result.usage
+    duration_ms = result.duration_ms
+    finish_reason = result.finish_reason
+    status = result.status
+    error = result.error
     try:
         configured_path = os.getenv("MODEL_CALL_LOG_PATH")
         path = Path(configured_path) if configured_path else STORAGE_DIR / "model-calls.jsonl"
