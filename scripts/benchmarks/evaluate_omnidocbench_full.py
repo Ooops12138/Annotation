@@ -17,8 +17,8 @@ from concurrent.futures import ProcessPoolExecutor
 
 import sys
 
-if str(Path(__file__).resolve().parents[1] / "src") not in sys.path:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+if str(Path(__file__).resolve().parents[2] / "src") not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from PIL import Image
 
@@ -31,7 +31,7 @@ def init_worker() -> None:
     global _TEXT_BACKEND
     _TEXT_BACKEND = RapidOCRBackend()
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 DATASET = ROOT / "results" / "pdf-benchmark" / "full" / "omnidocbench"
 
 

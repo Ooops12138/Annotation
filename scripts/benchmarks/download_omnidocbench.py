@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "results" / "pdf-benchmark" / "full" / "omnidocbench"
 API = "https://huggingface.co/api/datasets/opendatalab/OmniDocBench/tree/main/images"
 BASE = "https://huggingface.co/datasets/opendatalab/OmniDocBench/resolve/main/"

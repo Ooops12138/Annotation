@@ -10,9 +10,12 @@ from typing import Any
 
 from PIL import Image
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+
 from annotation.ingestion.hybrid import Pix2TexBackend
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "tmp" / "omnidocbench" / "demo.json"
 IMAGES = ROOT / "tmp" / "omnidocbench" / "images"
 OUTPUT = ROOT / "results" / "pdf-benchmark" / "formula" / "omnidocbench-demo"

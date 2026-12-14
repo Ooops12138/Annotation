@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-root = Path('results/pdf-benchmark/full/omnidocbench')
+root = Path(__file__).resolve().parents[2] / 'results/pdf-benchmark/full/omnidocbench'
 rows = [json.loads(line) for line in (root/'annotation-hybrid/pages.jsonl').read_text(encoding='utf-8').splitlines() if line.strip()]
 indices = {row['page_index'] for row in rows}
 gt = json.loads((root/'OmniDocBench.json').read_text(encoding='utf-8'))

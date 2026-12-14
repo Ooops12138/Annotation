@@ -258,3 +258,18 @@ SQLite artifact 索引中。题目通过结构、答案和来源检查后才进�
 # Fact-check retrieval budget
 
 Fact-check retrieval executes all distinct nonempty queries in each decision (up to three textbook queries and two web queries), merging duplicate evidence. `FactCheckPolicy.web_query_limit` caps total web search calls per knowledge unit across initial retrieval, supplemental searches and correction rounds. Failed calls count toward this budget; zero disables web searches. Exhaustion retains existing evidence and records `web:budget_exhausted` in the trace.
+
+
+## OmniDocBench 脚本
+
+基准数据和报告仅保存在本地，脚本统一位于 `scripts/benchmarks/`：
+
+- 下载：`python scripts/benchmarks/download_omnidocbench.py`
+- 全量解析评估：`python scripts/benchmarks/evaluate_omnidocbench_full.py --help`
+- 公式子集：`python scripts/benchmarks/evaluate_formula_dataset.py`
+- 准备预测：`python scripts/benchmarks/prepare_omnidocbench_predictions.py`
+- 已完成子集：`python scripts/benchmarks/make_omnidocbench_subset.py`
+- 官方文本归一化指标：`python scripts/benchmarks/official_text_metrics_existing.py`
+- 汇总：`python scripts/benchmarks/summarize_partial_evaluation.py`
+
+脚本需要对应的数据、可选 OCR/公式依赖或官方指标依赖；不随日常服务启动执行。
