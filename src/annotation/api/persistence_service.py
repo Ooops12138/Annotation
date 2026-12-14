@@ -10,6 +10,10 @@ from threading import Lock
 from typing import Any, Mapping
 
 from annotation.workflow.persistence import _blueprint_loop_summary
+from annotation.artifact_helpers import (
+    content_loop_summary as summarize_content_loop, fact_check_summary,
+    interactive_component_summary, safe_run_id,
+)
 from annotation.config import first_book_pdf
 from annotation.prompt_archive import read_artifact_json
 from annotation.domain.artifacts import LearningDocument, ReviewReport
@@ -90,8 +94,6 @@ def _review_from_path(path: str | Path | None) -> dict[str, Any] | None:
 _effective_document_status = project_document_status
 
 
-def _safe_id(value: str) -> str:
-    return "".join(char if char.isalnum() or char in "-_." else "-" for char in value).strip(".-") or "run"
 
 
 def _mapping_payload(value: Any) -> dict[str, Any] | None:
@@ -99,44 +101,8 @@ def _mapping_payload(value: Any) -> dict[str, Any] | None:
     return dict(payload) if isinstance(payload, Mapping) else None
 
 
-def fact_check_summary(state: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Return the compact A-003 result for API/index consumers."""
-
-    summary = state.get("fact_check_summary")
-    artifact_payload = _mapping_payload(state.get("fact_check_artifact"))
-    if summary is None and artifact_payload is not None:
-        summary = artifact_payload.get("summary")
-    payload = _mapping_payload(summary)
-    result = payload or {}
-    status = state.get("fact_check_status") or (
-        artifact_payload.get("status") if artifact_payload is not None else None
-    )
-    if status and not result.get("final_status"):
-        result["final_status"] = status
-    return result or None
 
 
-def interactive_component_summary(state: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Return only A-004 counters and outcome details to normal API clients."""
-
-    summary = state.get("interactive_component_summary")
-    trace = _mapping_payload(state.get("interactive_component_loop_trace"))
-    payload = _mapping_payload(summary)
-    result = payload or {}
-    if not result and trace is not None:
-        result = {
-            "component_count": len(state.get("interactive_component_artifacts", [])),
-            "attempt_count": len(trace.get("attempts") or []),
-            "final_status": trace.get("final_status"),
-            "stop_reason": trace.get("stop_reason"),
-        }
-    status = state.get("interactive_component_status") or (trace.get("final_status") if trace is not None else None)
-    if status and not result.get("final_status"):
-        result["final_status"] = status
-    path = state.get("interactive_component_artifact_path")
-    if path:
-        result["trace_path"] = path
-    return result or None
 
 
 def _artifact_path(state: Mapping[str, Any], kind: str) -> str | None:
@@ -162,29 +128,6 @@ def _artifact_path(state: Mapping[str, Any], kind: str) -> str | None:
     return None
 
 
-def _content_loop_summary(state: Mapping[str, Any]) -> dict[str, Any] | None:
-    summary = state.get("content_loop_summary")
-    if summary is not None:
-        value = summary.model_dump(mode="json") if hasattr(summary, "model_dump") else dict(summary)
-        if state.get("content_loop_status") and not value.get("final_status"):
-            value["final_status"] = state["content_loop_status"]
-        if state.get("content_loop_trace_path"):
-            value["trace_path"] = state["content_loop_trace_path"]
-        return value
-    traces = state.get("content_loop_traces") or []
-    if not traces:
-        return None
-    values = [item.model_dump(mode="json") if hasattr(item, "model_dump") else dict(item) for item in traces]
-    statuses = [str(item.get("final_status") or item.get("status") or "") for item in values]
-    return {
-        "unit_count": len(values),
-        "accepted_count": sum(status == "accepted" for status in statuses),
-        "blocked_count": sum(status == "blocked" for status in statuses),
-        "failed_count": sum(status == "failed" for status in statuses),
-        "attempt_count": sum(len(item.get("attempts") or []) for item in values),
-        "final_status": "failed" if "failed" in statuses else "blocked" if "blocked" in statuses else "accepted",
-        "trace_path": state.get("content_loop_trace_path"),
-    }
 
 
 def _register_state_artifacts(repo: PersistenceRepository, state: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
@@ -227,9 +170,9 @@ def _register_state_artifacts(repo: PersistenceRepository, state: Mapping[str, A
             ),
             "run": f"run-{run_id}",
         }[kind]
-        artifact_id = f"{kind}-{_safe_id(run_id)}-v{version}"
+        artifact_id = f"{kind}-{safe_run_id(run_id, preserve_unicode=True)}-v{version}"
         loop_summary = _blueprint_loop_summary(state)
-        content_loop_summary = _content_loop_summary(state)
+        content_loop_summary = summarize_content_loop(state)
         artifact_status = (
             source.status if kind == "source" and source is not None else
             loop_summary.get("final_status") if kind == "blueprint" and loop_summary else
@@ -289,7 +232,7 @@ def persist_workflow_result(
     document = state.get("document")
     report = state.get("review_report")
     loop_summary = _blueprint_loop_summary(state)
-    content_loop_summary = _content_loop_summary(state)
+    content_loop_summary = summarize_content_loop(state)
     fact_check_compact_summary = fact_check_summary(state)
     interactive_component_compact_summary = interactive_component_summary(state)
     workflow_status = str(state.get("workflow_status") or "")

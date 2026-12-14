@@ -6,18 +6,20 @@ these writers do not update runtime status or its filesystem projections.
 
 from __future__ import annotations
 
-import re
-from dataclasses import fields, is_dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
 from annotation.config import STORAGE_DIR
 from annotation.artifact_storage import artifact_directory
 from annotation.prompt_archive import write_artifact_json
+from annotation.serialization import model_dump as _model_dump
+from annotation.artifact_helpers import (
+    content_loop_summary as summarize_content_loop,
+    fact_check_summary as summarize_fact_check,
+    interactive_component_summary as summarize_interactive_components,
+)
 
 
-def _safe_run_id(run_id: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]+", "-", run_id).strip(".-") or "run"
 
 
 def _write_json(path: Path, payload: Mapping[str, Any]) -> Path:
@@ -37,22 +39,6 @@ def _immutable_path(path: Path) -> Path:
         revision += 1
 
 
-def _model_dump(value: Any) -> Any:
-    """Serialize Pydantic artifacts while accepting test-friendly mappings."""
-
-    if isinstance(value, type):
-        return value.__name__
-    if is_dataclass(value):
-        return {field.name: _model_dump(getattr(value, field.name)) for field in fields(value)}
-    if hasattr(value, "model_dump"):
-        return value.model_dump(mode="json")
-    if isinstance(value, Mapping):
-        return {key: _model_dump(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_model_dump(item) for item in value]
-    if isinstance(value, Path):
-        return str(value)
-    return value
 
 
 def _content_loop_traces(state: Mapping[str, Any]) -> list[Any]:
@@ -60,73 +46,10 @@ def _content_loop_traces(state: Mapping[str, Any]) -> list[Any]:
     return [_model_dump(value) for value in values]
 
 
-def _content_loop_summary(state: Mapping[str, Any], *, trace_path: Path | None = None) -> dict[str, Any] | None:
-    summary = state.get("content_loop_summary")
-    if summary is not None:
-        payload = dict(_model_dump(summary)) if isinstance(_model_dump(summary), Mapping) else {}
-    else:
-        traces = _content_loop_traces(state)
-        if not traces:
-            return None
-        statuses = [str(item.get("final_status") or item.get("status") or "") for item in traces]
-        payload = {
-            "unit_count": len(traces),
-            "accepted_count": sum(status == "accepted" for status in statuses),
-            "blocked_count": sum(status == "blocked" for status in statuses),
-            "failed_count": sum(status == "failed" for status in statuses),
-            "attempt_count": sum(len(item.get("attempts") or []) for item in traces),
-            "final_status": "failed" if "failed" in statuses else "blocked" if "blocked" in statuses else "accepted",
-        }
-    status = state.get("content_loop_status")
-    if status and not payload.get("final_status"):
-        payload["final_status"] = status
-    path = state.get("content_loop_trace_path") or payload.get("trace_path") or (str(trace_path.resolve()) if trace_path else None)
-    if path:
-        payload["trace_path"] = path
-    return payload
 
 
-def _fact_check_summary(state: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Return the compact A-003 result without duplicating its full trace."""
-
-    summary = state.get("fact_check_summary")
-    artifact = state.get("fact_check_artifact")
-    artifact_payload = _model_dump(artifact) if artifact is not None else None
-    if summary is None and isinstance(artifact_payload, Mapping):
-        summary = artifact_payload.get("summary")
-    payload = _model_dump(summary) if summary is not None else None
-    result = dict(payload) if isinstance(payload, Mapping) else {}
-    status = state.get("fact_check_status")
-    if not status and isinstance(artifact_payload, Mapping):
-        status = artifact_payload.get("status")
-    if status and not result.get("final_status"):
-        result["final_status"] = status
-    return result or None
 
 
-def _interactive_component_summary(state: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Return the compact A-004 result without duplicating its full trace."""
-
-    summary = state.get("interactive_component_summary")
-    trace = state.get("interactive_component_loop_trace")
-    payload = _model_dump(summary) if summary is not None else None
-    result = dict(payload) if isinstance(payload, Mapping) else {}
-    if not result and trace is not None:
-        trace_payload = _model_dump(trace)
-        if isinstance(trace_payload, Mapping):
-            result = {
-                "component_count": len(state.get("interactive_component_artifacts", [])),
-                "attempt_count": len(trace_payload.get("attempts") or []),
-                "final_status": trace_payload.get("final_status"),
-                "stop_reason": trace_payload.get("stop_reason"),
-            }
-    status = state.get("interactive_component_status")
-    if status and not result.get("final_status"):
-        result["final_status"] = status
-    path = state.get("interactive_component_artifact_path") or result.get("trace_path")
-    if path:
-        result["trace_path"] = path
-    return result or None
 
 
 def _blueprint_loop_summary(
@@ -208,7 +131,7 @@ def write_fact_check_artifact(state: Mapping[str, Any], *, root: str | Path | No
     """Persist the optional A-003 audit trace apart from learner artifacts."""
 
     artifact = state.get("fact_check_artifact")
-    summary = _fact_check_summary(state)
+    summary = summarize_fact_check(state)
     if artifact is None and summary is None:
         return None
     artifact_payload = _model_dump(artifact) if artifact is not None else None
@@ -249,7 +172,7 @@ def write_interactive_component_artifact(state: Mapping[str, Any], *, root: str 
     """Persist the complete A-004 plan, candidates, browser evidence and trace."""
 
     trace = state.get("interactive_component_loop_trace")
-    summary = _interactive_component_summary(state)
+    summary = summarize_interactive_components(state)
     plan = state.get("interactive_component_plan")
     artifacts = list(state.get("interactive_component_artifacts", []))
     if trace is None and summary is None and plan is None and not artifacts:
@@ -308,9 +231,9 @@ def write_run_manifest(
     source_document = state.get("source_document")
     report = state.get("review_report")
     loop_summary = _blueprint_loop_summary(state, trace_path=blueprint_path)
-    content_loop_summary = _content_loop_summary(state)
-    fact_check_summary = _fact_check_summary(state)
-    interactive_component_summary = _interactive_component_summary(state)
+    content_loop_summary = summarize_content_loop(state)
+    fact_check_summary = summarize_fact_check(state)
+    interactive_component_summary = summarize_interactive_components(state)
     fact_check_path_value = state.get("fact_check_artifact_path") or (
         str(fact_check_path.resolve()) if fact_check_path else None
     )

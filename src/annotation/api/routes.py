@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -36,6 +35,7 @@ from annotation.workflow import run_minimal_workflow
 from annotation.workflow.control import RunControl, RunStopped
 from annotation.workflow.checkpoints import resumable_checkpoint
 from annotation.prompt_archive import read_artifact_json
+from annotation.artifact_helpers import safe_run_id
 from annotation.run_state import RUN_STAGES as _RUN_STAGES, publish_run_progress, update_run_progress
 
 
@@ -54,8 +54,6 @@ _run_controls: dict[str, RunControl] = {}
 _run_controls_lock = threading.RLock()
 
 
-def _safe_run_id(value: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]+", "-", value).strip(".-") or "run"
 
 
 def _read_artifact_payload(path: str | Path | None) -> dict[str, Any] | None:
@@ -157,7 +155,7 @@ def _execute_run(*, book: dict[str, Any], requested_run_id: str | None = None, o
         if existing and existing.get("status") in {"running", "stopping"} and not allow_existing_running:
             raise HTTPException(status_code=409, detail=f"运行正在进行：{run_id}")
         if not resume_from_run_id and existing and existing.get("status") in {"failed", "blocked", "cancelled", "interrupted"}:
-            run_id = new_run_id(_safe_run_id(run_id))
+            run_id = new_run_id(safe_run_id(run_id))
             existing = None
 
         resume_checkpoint = None
@@ -375,7 +373,7 @@ def create_run(request: RunRequest) -> dict[str, Any]:
                 loaded = load_run_payload(repo, run_id)
                 return loaded or {"status": "succeeded", "run_id": run_id, "run": existing}
             if existing:
-                run_id = new_run_id(_safe_run_id(run_id))
+                run_id = new_run_id(safe_run_id(run_id))
             repo.create_run(book["book_id"], run_id=run_id, metadata={"prompt_profile": selected_profile, "progress": {"stage": "queued", "label": "等待开始", "completed": 0, "total": len(_RUN_STAGES), "status": "queued"}})
             created = repo.get_run(run_id)
         finally:
