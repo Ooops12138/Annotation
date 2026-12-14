@@ -197,7 +197,7 @@ wheels = [
 [[package]]
 name = "annotation"
 version = "0.1.0"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
     { name = "httpx", extra = ["socks"] },
@@ -215,7 +215,6 @@ dependencies = [
 
 [package.optional-dependencies]
 dev = [
-    { name = "httpx" },
     { name = "pytest" },
 ]
 pdf-hybrid = [
@@ -236,7 +235,6 @@ rag-local-embeddings = [
 requires-dist = [
     { name = "chromadb", marker = "extra == 'rag'", specifier = ">=0.5,<1.0" },
     { name = "fastapi", specifier = ">=0.115,<1.0" },
-    { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.27,<1.0" },
     { name = "httpx", extras = ["socks"], specifier = ">=0.27,<1.0" },
     { name = "langgraph", specifier = ">=0.6,<0.7" },
     { name = "langgraph-checkpoint-sqlite", specifier = ">=3.0,<4.0" },

@@ -11,7 +11,7 @@ Annotation 是一个教材驱动的 AI 学习文档生成练习项目：上传 P
 ```sh
 uv sync --extra dev
 uv run python -c "from pathlib import Path; p=Path('.env'); p.exists() or p.write_bytes(Path('.env.example').read_bytes())"
-uv run uvicorn annotation.main:app --reload --app-dir src
+uv run uvicorn annotation.main:app --reload
 ```
 
 另开终端启动 VitePress 页面：
