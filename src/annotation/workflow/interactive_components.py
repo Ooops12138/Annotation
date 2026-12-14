@@ -31,7 +31,7 @@ from annotation.domain.artifacts import (
 from annotation.prompt_loader import load_prompt
 from annotation.providers import ModelProvider, ProviderError, StructuredGenerationRequest
 from annotation.workflow.content import render_context_pack
-from annotation.workflow.content_support import _interactive_prompt_content, _interactive_prompt_unit
+from annotation.workflow.content_support import interactive_prompt_content, interactive_prompt_unit
 from annotation.workflow.helpers import response_metadata, provider_metadata
 from annotation.workflow.interactive_sandbox import run_interactive_component_sandbox
 from annotation.config import model_max_output_tokens
@@ -284,8 +284,8 @@ def build_interactive_component_subgraph(
         if revision:
             prompt = load_prompt(
                 "revise_interactive_component",
-                KNOWLEDGE_UNIT_CONTEXT=_interactive_prompt_unit(unit),
-                ACCEPTED_CONTENT=_interactive_prompt_content(state["content_artifact"]),
+                KNOWLEDGE_UNIT_CONTEXT=interactive_prompt_unit(unit),
+                ACCEPTED_CONTENT=interactive_prompt_content(state["content_artifact"]),
                 CONTEXT_PACK=render_context_pack(pack),
                 COMPONENT_TASK=json.dumps(task.model_dump(mode="json"), ensure_ascii=False, indent=2),
                 CANDIDATE_ARTIFACT=json.dumps(previous.model_dump(mode="json") if previous is not None else {}, ensure_ascii=False, indent=2),
@@ -298,8 +298,8 @@ def build_interactive_component_subgraph(
         else:
             prompt = load_prompt(
                 "generate_interactive_component",
-                KNOWLEDGE_UNIT_CONTEXT=_interactive_prompt_unit(unit),
-                ACCEPTED_CONTENT=_interactive_prompt_content(state["content_artifact"]),
+                KNOWLEDGE_UNIT_CONTEXT=interactive_prompt_unit(unit),
+                ACCEPTED_CONTENT=interactive_prompt_content(state["content_artifact"]),
                 CONTEXT_PACK=render_context_pack(pack),
                 COMPONENT_TASK=json.dumps(task.model_dump(mode="json"), ensure_ascii=False, indent=2),
             )
@@ -433,8 +433,8 @@ def build_interactive_component_subgraph(
         candidate = state.get("candidate_artifact")
         prompt = load_prompt(
             "critique_interactive_component",
-            KNOWLEDGE_UNIT_CONTEXT=_interactive_prompt_unit(state["unit"]),
-            ACCEPTED_CONTENT=_interactive_prompt_content(state["content_artifact"]),
+            KNOWLEDGE_UNIT_CONTEXT=interactive_prompt_unit(state["unit"]),
+            ACCEPTED_CONTENT=interactive_prompt_content(state["content_artifact"]),
             CONTEXT_PACK=render_context_pack(state["context_pack"]),
             COMPONENT_TASK=json.dumps(task.model_dump(mode="json"), ensure_ascii=False, indent=2),
             COMPONENT_SPEC=json.dumps(candidate.spec.model_dump(mode="json") if candidate is not None else {}, ensure_ascii=False, indent=2),

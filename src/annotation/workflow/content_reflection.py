@@ -24,14 +24,14 @@ from annotation.workflow.content_agent import author_with_tools
 from annotation.workflow.budget import PromptBudget
 from annotation.workflow.content_support import (
     blocked_content_artifact,
-    _content_prompt_task,
-    _content_prompt_unit,
-    _content_artifact_from_draft,
-    _content_hard_check,
+    content_prompt_task,
+    content_prompt_unit,
+    content_artifact_from_draft,
+    content_hard_check,
     content_issue,
-    _critic_review_issues,
-    _dedupe_review_issues,
-    _unit_context,
+    critic_review_issues,
+    dedupe_review_issues,
+    unit_context,
 )
 from annotation.workflow.helpers import response_metadata, provider_metadata
 from annotation.workflow.models import ContentDraft, ContentReflectionState
@@ -68,7 +68,7 @@ def build_content_reflection_subgraph(
         task = state["task"]
         unit = state["unit"]
         pack = state["context_pack"]
-        primary = _content_artifact_from_draft(
+        primary = content_artifact_from_draft(
             draft=draft,
             task=task,
             unit=unit,
@@ -186,7 +186,7 @@ def build_content_reflection_subgraph(
     def hard_check_candidate(state: ContentReflectionState) -> dict[str, Any]:
         if state.get("generation_status") != "succeeded":
             return {"hard_check": None}
-        check = _content_hard_check(
+        check = content_hard_check(
             task=state["task"],
             unit=state["unit"],
             context_pack=state["context_pack"],
@@ -205,7 +205,7 @@ def build_content_reflection_subgraph(
         candidate = state.get("candidate_artifact")
         prompt = load_prompt(
             "critique_content_artifact",
-            KNOWLEDGE_UNIT_CONTEXT=_content_prompt_unit(unit),
+            KNOWLEDGE_UNIT_CONTEXT=content_prompt_unit(unit),
             DEPTH_GUIDANCE=task.depth_guidance,
             ACCEPTANCE_CRITERIA=json.dumps(task.acceptance_criteria, ensure_ascii=False),
             CONTEXT_PACK=render_context_pack(state["context_pack"], aliases=True),
@@ -248,7 +248,7 @@ def build_content_reflection_subgraph(
             metadata["agent"] = "critique_content_artifact"
             metadata["prompt_version"] = CONTENT_CRITIC_PROMPT_VERSION
             raw_output = response.raw_text
-            feedback = _critic_review_issues(
+            feedback = critic_review_issues(
                 critique,
                 task=task,
                 primary_artifact=candidate,
@@ -353,10 +353,10 @@ def build_content_reflection_subgraph(
             )
         if route == "accept" and candidate is not None:
             candidate.status = "accepted"
-            candidate.issues = _dedupe_review_issues([*candidate.issues, *feedback])
+            candidate.issues = dedupe_review_issues([*candidate.issues, *feedback])
         elif final_status is not None and candidate is not None:
             candidate.status = "blocked"
-            candidate.issues = _dedupe_review_issues([*candidate.issues, *feedback])
+            candidate.issues = dedupe_review_issues([*candidate.issues, *feedback])
 
         trace_attempt = ContentAttemptTrace(
             attempt=attempt,
@@ -383,7 +383,7 @@ def build_content_reflection_subgraph(
                 if state.get("retrieval_decision") is not None else None
             ),
             retrieval_calls=list(state.get("context_pack").retrieval_calls if state.get("context_pack") is not None else []),
-            feedback=_dedupe_review_issues(feedback),
+            feedback=dedupe_review_issues(feedback),
             route=route,
             stop_reason=stop_reason,
         )

@@ -26,7 +26,7 @@ from annotation.domain.artifacts import (
 from annotation.providers import ModelProvider
 from annotation.workflow.models import CalloutDraft, WorkflowState
 
-from annotation.workflow.content_support import _formula_format_issues, _lossless_refs
+from annotation.workflow.content_support import formula_format_issues, lossless_refs
 
 
 def default_pdf() -> Path:
@@ -136,16 +136,16 @@ def review_report_for(document: LearningDocument, state: WorkflowState) -> Revie
         ))
     else:
         checks["quiz_integrity"] = "passed"
-    formula_format_issues = _formula_format_issues(nodes)
-    checks["formula_format"] = "blocking" if formula_format_issues else "passed"
-    if formula_format_issues:
+    formula_issues = formula_format_issues(nodes)
+    checks["formula_format"] = "blocking" if formula_issues else "passed"
+    if formula_issues:
         checks["formula_integrity"] = "blocking"
         issues.append(ReviewIssue(
             issue_id="review-invalid-formula-format",
             category="formula",
             severity="blocking",
             layer="structure",
-            message="；".join(formula_format_issues),
+            message="；".join(formula_issues),
             target_id=document.document_id,
             suggested_action="使用成对的 Markdown 数学定界符，并将公式直接写在 Markdown 正文或提示框内容中。",
         ))

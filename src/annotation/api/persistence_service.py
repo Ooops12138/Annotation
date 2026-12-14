@@ -9,7 +9,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any, Mapping
 
-from annotation.workflow.persistence import _blueprint_loop_summary
+from annotation.artifact_helpers import blueprint_loop_summary
 from annotation.artifact_helpers import (
     content_loop_summary as summarize_content_loop, fact_check_summary,
     interactive_component_summary, safe_run_id,
@@ -171,7 +171,7 @@ def _register_state_artifacts(repo: PersistenceRepository, state: Mapping[str, A
             "run": f"run-{run_id}",
         }[kind]
         artifact_id = f"{kind}-{safe_run_id(run_id, preserve_unicode=True)}-v{version}"
-        loop_summary = _blueprint_loop_summary(state)
+        loop_summary = blueprint_loop_summary(state)
         content_loop_summary = summarize_content_loop(state)
         artifact_status = (
             source.status if kind == "source" and source is not None else
@@ -231,7 +231,7 @@ def persist_workflow_result(
     run_id = str(state["run_id"])
     document = state.get("document")
     report = state.get("review_report")
-    loop_summary = _blueprint_loop_summary(state)
+    loop_summary = blueprint_loop_summary(state)
     content_loop_summary = summarize_content_loop(state)
     fact_check_compact_summary = fact_check_summary(state)
     interactive_component_compact_summary = interactive_component_summary(state)

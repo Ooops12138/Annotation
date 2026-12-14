@@ -82,3 +82,21 @@ def interactive_component_summary(state: Mapping[str, Any]) -> dict[str, Any] | 
     return result or None
 
 
+
+def blueprint_loop_summary(
+    state: Mapping[str, Any],
+    *,
+    trace_path: Path | None = None,
+) -> dict[str, Any] | None:
+    hierarchy = state.get("blueprint_hierarchy_trace")
+    if hierarchy is not None:
+        trace = model_dump(hierarchy)
+        calls = trace.get("calls", [])
+        return {"mode": "hierarchical", "attempt_count": len(calls),
+            "model_call_count": sum(c.get("model_called", False) for c in calls),
+            "cache_hit_count": sum(c.get("cache_hit", False) for c in calls),
+            "window_count": len(trace.get("windows", [])),
+            "accepted_window_count": sum(w.get("status") in {"accepted", "skipped"} for w in trace.get("windows", [])),
+            "final_status": trace.get("final_status"), "stop_reason": trace.get("stop_reason"),
+            "trace_path": state.get("blueprint_trace_path") or (str(trace_path.resolve()) if trace_path else None)}
+    return None

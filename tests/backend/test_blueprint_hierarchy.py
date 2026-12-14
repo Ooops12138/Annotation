@@ -346,7 +346,7 @@ def test_source_coverage_defects_stop_before_any_model_call(defect):
 def test_hierarchical_workflow_persists_failed_and_successful_scan_diagnostics(monkeypatch):
     import annotation.workflow.blueprint_nodes as graph_module
     from annotation.workflow import run_minimal_workflow
-    from annotation.workflow.persistence import _blueprint_loop_summary
+    from annotation.artifact_helpers import blueprint_loop_summary
     monkeypatch.setattr(graph_module, "parse_pdf", lambda _path, run_id: source(["第1章 基础", "第2章 进阶"], run_id=run_id))
     state = run_minimal_workflow(provider=TeachingProvider(), run_id="hierarchy-integration")
     assert "blueprint_mode" not in state
@@ -355,7 +355,7 @@ def test_hierarchical_workflow_persists_failed_and_successful_scan_diagnostics(m
     assert payload["schema_version"] == "blueprint-artifact-v3"
     assert len(payload["textbook_structure"]["nodes"]) == 3
     assert len(payload["hierarchy_trace"]["windows"]) == 2
-    summary = _blueprint_loop_summary(state)
+    summary = blueprint_loop_summary(state)
     assert summary["window_count"] == 2
     assert summary["accepted_window_count"] == 2
     assert summary["trace_path"] == state["blueprint_artifact_path"]
@@ -539,7 +539,7 @@ def test_invalid_decision_is_rejected_without_silent_filtering(invalid):
 
 
 def test_unknown_tool_ids_return_errors_and_topology_is_stable():
-    from annotation.workflow.blueprint_hierarchy import BlueprintToolRequest, _dependency_order
+    from annotation.workflow.blueprint_hierarchy import BlueprintToolRequest, dependency_order
     engine, windows, _ = engine_for(["第1章 基础", "第2章 进阶", "第3章 无关"])
     prepared_groups(engine, windows)
     assert engine.tool(BlueprintToolRequest(tool="read_units", ids=["unknown"]))["items"][0]["error"] == "unknown_unit"
@@ -547,10 +547,10 @@ def test_unknown_tool_ids_return_errors_and_topology_is_stable():
     ids = list(engine.units)
     order = [ids[2], ids[1], ids[0]]
     engine.units[ids[1]].prerequisites = [ids[0]]
-    assert _dependency_order(order, engine.units) == [ids[2], ids[0], ids[1]]
+    assert dependency_order(order, engine.units) == [ids[2], ids[0], ids[1]]
     engine.units[ids[0]].prerequisites = [ids[1]]
     with pytest.raises(ValueError, match="cyclic"):
-        _dependency_order(order, engine.units)
+        dependency_order(order, engine.units)
 
 
 def test_search_ties_have_stable_id_order_and_offsets():
@@ -651,7 +651,7 @@ def test_final_gate_repairs_only_affected_units_without_rescanning():
 
 def test_external_prerequisites_survive_local_generation_and_do_not_become_graph_edges():
     from annotation.workflow.blueprint_checks import validate_blueprint
-    from annotation.workflow.blueprint_hierarchy import _dependency_order
+    from annotation.workflow.blueprint_hierarchy import dependency_order
     def decide(request):
         if request.schema == LocalBlueprintDraft:
             return {"title": "应用", "knowledge_units": [{"knowledge_unit_id": "u",
@@ -664,7 +664,7 @@ def test_external_prerequisites_survive_local_generation_and_do_not_become_graph
     assert unit.external_prerequisites == ["集合的基本记号"]
     assert unit.prerequisites == []
     assert validate_blueprint(bp, valid_source_refs=set(engine.blocks)).status == "accepted"
-    assert _dependency_order([unit.artifact_id], engine.units) == [unit.artifact_id]
+    assert dependency_order([unit.artifact_id], engine.units) == [unit.artifact_id]
     unit.prerequisites = ["不存在的内部引用"]
     assert validate_blueprint(bp, valid_source_refs=set(engine.blocks)).status == "needs_revision"
 

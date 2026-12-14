@@ -545,8 +545,8 @@ def test_quiz_all_fields_accept_body_markdown(text: str) -> None:
 
 @pytest.mark.parametrize("text", ["$$x+1", "$x+1", "bad\x0crac", "$x\ny$"])
 def test_quiz_and_body_reject_the_same_format_damage(text: str) -> None:
-    from annotation.workflow.content_support import _markdown_formula_format_issues
+    from annotation.workflow.content_support import markdown_formula_format_issues
     from annotation.workflow.quiz import _quiz_formula_format_issue
 
-    assert _markdown_formula_format_issues("body", text)
+    assert markdown_formula_format_issues("body", text)
     assert _quiz_formula_format_issue(text)

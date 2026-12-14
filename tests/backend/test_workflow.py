@@ -1,6 +1,6 @@
 from annotation.offline import OfflineFixtureProvider
 from annotation.workflow import run_minimal_workflow
-from annotation.workflow.content_support import _formula_format_issues
+from annotation.workflow.content_support import formula_format_issues
 from annotation.workflow.helpers import review_report_for
 from annotation.domain.artifacts import (
     CalloutNode,
@@ -73,7 +73,7 @@ def test_workflow_can_use_a_stable_logical_document_id(monkeypatch) -> None:
 
 
 def test_formula_format_review_keeps_text_math_and_rejects_malformed_math() -> None:
-    issues = _formula_format_issues([
+    issues = formula_format_issues([
         MarkdownNode(id="wrapped", content="$$x^2$$"),
         CalloutNode(id="unicode", tone="info", title="提示", content="i²=-1"),
         MarkdownNode(id="inline", content="解释公式：$x+1$"),

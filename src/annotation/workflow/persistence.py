@@ -12,8 +12,9 @@ from typing import Any, Mapping
 from annotation.config import STORAGE_DIR
 from annotation.artifact_storage import artifact_directory
 from annotation.prompt_archive import write_artifact_json
-from annotation.serialization import model_dump as _model_dump
+from annotation.serialization import model_dump
 from annotation.artifact_helpers import (
+    blueprint_loop_summary,
     content_loop_summary as summarize_content_loop,
     fact_check_summary as summarize_fact_check,
     interactive_component_summary as summarize_interactive_components,
@@ -43,7 +44,7 @@ def _immutable_path(path: Path) -> Path:
 
 def _content_loop_traces(state: Mapping[str, Any]) -> list[Any]:
     values = state.get("content_loop_traces") or []
-    return [_model_dump(value) for value in values]
+    return [model_dump(value) for value in values]
 
 
 
@@ -52,23 +53,6 @@ def _content_loop_traces(state: Mapping[str, Any]) -> list[Any]:
 
 
 
-def _blueprint_loop_summary(
-    state: Mapping[str, Any],
-    *,
-    trace_path: Path | None = None,
-) -> dict[str, Any] | None:
-    hierarchy = state.get("blueprint_hierarchy_trace")
-    if hierarchy is not None:
-        trace = _model_dump(hierarchy)
-        calls = trace.get("calls", [])
-        return {"mode": "hierarchical", "attempt_count": len(calls),
-            "model_call_count": sum(c.get("model_called", False) for c in calls),
-            "cache_hit_count": sum(c.get("cache_hit", False) for c in calls),
-            "window_count": len(trace.get("windows", [])),
-            "accepted_window_count": sum(w.get("status") in {"accepted", "skipped"} for w in trace.get("windows", [])),
-            "final_status": trace.get("final_status"), "stop_reason": trace.get("stop_reason"),
-            "trace_path": state.get("blueprint_trace_path") or (str(trace_path.resolve()) if trace_path else None)}
-    return None
 
 
 def write_blueprint_artifact(state: Mapping[str, Any], *, root: str | Path | None = None) -> Path | None:
@@ -83,10 +67,10 @@ def write_blueprint_artifact(state: Mapping[str, Any], *, root: str | Path | Non
     check = state.get("blueprint_check")
     return _write_json(path, {
         "schema_version": "blueprint-artifact-v3",
-        "blueprint": _model_dump(blueprint),
-        "blueprint_check": _model_dump(check),
-        "textbook_structure": _model_dump(state.get("textbook_structure")),
-        "hierarchy_trace": _model_dump(hierarchy),
+        "blueprint": model_dump(blueprint),
+        "blueprint_check": model_dump(check),
+        "textbook_structure": model_dump(state.get("textbook_structure")),
+        "hierarchy_trace": model_dump(hierarchy),
     })
 
 
@@ -121,8 +105,8 @@ def write_quiz_artifact(state: Mapping[str, Any], *, root: str | Path | None = N
     payload = {
         "schema_version": "quiz-artifact-v2",
         "run_id": run_id,
-        "quiz_artifacts": [_model_dump(artifact) for artifact in artifacts],
-        "quiz_coverage": _model_dump(coverage) if coverage is not None else None,
+        "quiz_artifacts": [model_dump(artifact) for artifact in artifacts],
+        "quiz_coverage": model_dump(coverage) if coverage is not None else None,
     }
     return _write_json(path, payload)
 
@@ -134,7 +118,7 @@ def write_fact_check_artifact(state: Mapping[str, Any], *, root: str | Path | No
     summary = summarize_fact_check(state)
     if artifact is None and summary is None:
         return None
-    artifact_payload = _model_dump(artifact) if artifact is not None else None
+    artifact_payload = model_dump(artifact) if artifact is not None else None
     run_id = str(
         state.get("run_id")
         or (artifact_payload.get("run_id") if isinstance(artifact_payload, Mapping) else None)
@@ -152,10 +136,10 @@ def write_fact_check_artifact(state: Mapping[str, Any], *, root: str | Path | No
     artifact_path = str(path.resolve())
     if artifact is not None and hasattr(artifact, "artifact_path"):
         artifact.artifact_path = artifact_path
-        artifact_payload = _model_dump(artifact)
+        artifact_payload = model_dump(artifact)
     elif isinstance(artifact, dict):
         artifact["artifact_path"] = artifact_path
-        artifact_payload = _model_dump(artifact)
+        artifact_payload = model_dump(artifact)
     payload = {
         "schema_version": "fact-check-artifact-v1",
         "run_id": run_id,
@@ -177,7 +161,7 @@ def write_interactive_component_artifact(state: Mapping[str, Any], *, root: str 
     artifacts = list(state.get("interactive_component_artifacts", []))
     if trace is None and summary is None and plan is None and not artifacts:
         return None
-    trace_payload = _model_dump(trace) if trace is not None else None
+    trace_payload = model_dump(trace) if trace is not None else None
     run_id = str(
         state.get("run_id")
         or (trace_payload.get("run_id") if isinstance(trace_payload, Mapping) else None)
@@ -191,10 +175,10 @@ def write_interactive_component_artifact(state: Mapping[str, Any], *, root: str 
     artifact_path = str(path.resolve())
     if trace is not None and hasattr(trace, "artifact_path"):
         trace.artifact_path = artifact_path
-        trace_payload = _model_dump(trace)
+        trace_payload = model_dump(trace)
     elif isinstance(trace, dict):
         trace["artifact_path"] = artifact_path
-        trace_payload = _model_dump(trace)
+        trace_payload = model_dump(trace)
     for artifact in artifacts:
         if hasattr(artifact, "artifact_path"):
             artifact.artifact_path = artifact_path
@@ -207,11 +191,11 @@ def write_interactive_component_artifact(state: Mapping[str, Any], *, root: str 
             trace_payload.get("final_status") if isinstance(trace_payload, Mapping) else None
         ),
         "summary": summary,
-        "plan": _model_dump(plan) if plan is not None else None,
-        "task": _model_dump(state.get("interactive_component_task")) if state.get("interactive_component_task") is not None else None,
-        "interactive_components": [_model_dump(artifact) for artifact in artifacts],
+        "plan": model_dump(plan) if plan is not None else None,
+        "task": model_dump(state.get("interactive_component_task")) if state.get("interactive_component_task") is not None else None,
+        "interactive_components": [model_dump(artifact) for artifact in artifacts],
         "loop_trace": trace_payload,
-        "unit_results": _model_dump(state.get("interactive_component_results", [])),
+        "unit_results": model_dump(state.get("interactive_component_results", [])),
     }
     return _write_json(path, payload)
 
@@ -230,7 +214,7 @@ def write_run_manifest(
     run_id = str(state.get("run_id") or "run")
     source_document = state.get("source_document")
     report = state.get("review_report")
-    loop_summary = _blueprint_loop_summary(state, trace_path=blueprint_path)
+    loop_summary = blueprint_loop_summary(state, trace_path=blueprint_path)
     content_loop_summary = summarize_content_loop(state)
     fact_check_summary = summarize_fact_check(state)
     interactive_component_summary = summarize_interactive_components(state)

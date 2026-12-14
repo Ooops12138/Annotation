@@ -35,7 +35,7 @@ from annotation.providers.models import ModelProvider, ProviderError, Structured
 from annotation.workflow.content import render_context_pack
 from annotation.config import model_max_output_tokens
 from annotation.workflow.models import QuizAgentStep
-from annotation.workflow.content_support import _markdown_formula_format_issues
+from annotation.workflow.content_support import markdown_formula_format_issues
 
 
 QUIZ_PROMPT_VERSION = "quiz_agent_step:v1"
@@ -149,7 +149,7 @@ def _context_refs(context_pack: ContextPack) -> list[str]:
 
 def _quiz_formula_format_issue(value: str) -> str | None:
     """Apply the same Markdown format checks as learner-facing prose."""
-    issues = _markdown_formula_format_issues("quiz-field", str(value or ""))
+    issues = markdown_formula_format_issues("quiz-field", str(value or ""))
     return issues[0] if issues else None
 
 
@@ -613,7 +613,7 @@ def validate_quiz_coverage(
     )
 
 
-def _unit_context(unit: KnowledgeUnit) -> str:
+def unit_context(unit: KnowledgeUnit) -> str:
     return json.dumps({
         "knowledge_unit_id": unit.artifact_id,
         "title": unit.title,
@@ -643,7 +643,7 @@ def build_quiz_prompt(
     }
     return load_prompt(
         "generate_quiz_artifact",
-        KNOWLEDGE_UNIT_CONTEXT=_unit_context(unit),
+        KNOWLEDGE_UNIT_CONTEXT=unit_context(unit),
         CONTEXT_PACK=render_context_pack(context_pack),
         TARGET_OBJECTIVES=json.dumps(unit.objective_context(), ensure_ascii=False),
         COURSE_ARCHITECT_DECISION=json.dumps(decision, ensure_ascii=False, indent=2),
@@ -823,7 +823,7 @@ def generate_quiz_artifact(
         prompt = load_prompt(
             "quiz_agent_step",
             CAPABILITIES=json.dumps(getattr(retrieval_service, "available_modes", [])),
-            UNIT=json.dumps(_unit_context(unit), ensure_ascii=False),
+            UNIT=json.dumps(unit_context(unit), ensure_ascii=False),
             CONTEXT=render_context_pack(context_pack),
             QUIZ_PROMPT=build_quiz_prompt(task, unit, context_pack, revision_feedback=feedback, accepted_content=accepted_content),
         )

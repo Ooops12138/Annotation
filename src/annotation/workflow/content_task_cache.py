@@ -12,7 +12,7 @@ from annotation.prompt_archive import read_artifact_json, write_artifact_json
 from annotation.prompt_loader import load_prompt
 from annotation.workflow.checkpoints import checkpoint_directory
 from annotation.workflow.budget import PromptBudget
-from annotation.workflow.content_support import _content_hard_check
+from annotation.workflow.content_support import content_hard_check
 
 
 def prompt_fingerprint(name):
@@ -54,7 +54,7 @@ def load(batch, task, path):
             if trace.final_status != 'accepted' or trace.task_id != task.task_id:return None
         if any(a.status != 'accepted' for a in artifacts):return None
         for artifact in artifacts:
-            check = _content_hard_check(task=task,unit=batch.units[task.knowledge_unit_id],
+            check = content_hard_check(task=task,unit=batch.units[task.knowledge_unit_id],
                 context_pack=packs[0],valid_source_refs=set(batch.state['source_refs']),candidate_artifact=artifact)
             if check.status != 'accepted':return None
         if not {t.final_content_artifact_id for t in traces}.issubset({a.artifact_id for a in artifacts}):return None
@@ -70,11 +70,11 @@ def load(batch, task, path):
 
 
 def save(path, result):
-    from annotation.workflow.persistence import _model_dump
+    from annotation.serialization import model_dump
     path.parent.mkdir(parents=True,exist_ok=True)
     temporary = path.with_suffix(f'.{uuid.uuid4().hex}.tmp')
     try:
-        write_artifact_json(temporary,{'schema_version':'content-task-result-v1','result':_model_dump(result)})
+        write_artifact_json(temporary,{'schema_version':'content-task-result-v1','result':model_dump(result)})
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)

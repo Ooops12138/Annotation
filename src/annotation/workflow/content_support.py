@@ -21,7 +21,7 @@ from annotation.domain.artifacts import (
 )
 from annotation.workflow.models import CalloutDraft, ContentDraft
 
-def _formula_format_issues(nodes: list[Any]) -> list[str]:
+def formula_format_issues(nodes: list[Any]) -> list[str]:
     """Check Markdown math in learner-facing Markdown and callouts only."""
     issues: list[str] = []
     for node in nodes:
@@ -29,7 +29,7 @@ def _formula_format_issues(nodes: list[Any]) -> list[str]:
         if getattr(node, "type", None) not in {"markdown", "callout"}:
             continue
         content = str(getattr(node, "content", "") or "")
-        issues.extend(_markdown_formula_format_issues(node_id, content))
+        issues.extend(markdown_formula_format_issues(node_id, content))
     return issues
 
 
@@ -47,7 +47,7 @@ def math_control_issues(content: str) -> list[str]:
     return issues
 
 
-def _markdown_formula_format_issues(node_id: str, content: str) -> list[str]:
+def markdown_formula_format_issues(node_id: str, content: str) -> list[str]:
     """Validate explicit Markdown math delimiters without guessing bare math."""
     issues: list[str] = math_control_issues(content)
     # Code snippets may legitimately contain dollar signs or Unicode glyphs;
@@ -111,7 +111,7 @@ def _normalize_refs(values: list[str], valid_refs: set[str]) -> list[str]:
     return normalized
 
 
-def _lossless_refs(values: list[str] | None) -> list[str]:
+def lossless_refs(values: list[str] | None) -> list[str]:
     """Normalize only whitespace and duplicates while preserving unknown refs."""
 
     normalized: list[str] = []
@@ -122,7 +122,7 @@ def _lossless_refs(values: list[str] | None) -> list[str]:
     return normalized
 
 
-def _content_artifact_from_draft(
+def content_artifact_from_draft(
     *,
     draft: ContentDraft,
     task: ContentTask,
@@ -133,7 +133,7 @@ def _content_artifact_from_draft(
     attempt: int = 1,
     prompt_version: str = "content_agent_step:v1",
 ) -> ContentArtifact:
-    refs = _lossless_refs(draft.source_refs)
+    refs = lossless_refs(draft.source_refs)
     content = draft.content
     callouts = [
         {
@@ -191,7 +191,7 @@ def content_issue(
     )
 
 
-def _content_hard_check(
+def content_hard_check(
     *,
     task: ContentTask,
     unit: KnowledgeUnit,
@@ -301,7 +301,7 @@ def _content_hard_check(
         except (ValueError, TypeError):
             issues.append(content_issue(task=task, suffix=f"evidence-notes-{artifact.artifact_id}",
                 category="source", severity="blocking", message="证据说明结构或来源不符合当前任务契约。", target_id=artifact.artifact_id))
-        formula_messages = _markdown_formula_format_issues(artifact.artifact_id, artifact.content)
+        formula_messages = markdown_formula_format_issues(artifact.artifact_id, artifact.content)
         formula_messages.extend(math_control_issues(artifact.title or ""))
         raw_callouts = artifact.metadata.get("callouts", [])
         if not isinstance(raw_callouts, list):
@@ -329,7 +329,7 @@ def _content_hard_check(
                     suggested_action="只返回带 title、tone 和 content 的可选 callouts。",
                 ))
                 continue
-            formula_messages.extend(_markdown_formula_format_issues(
+            formula_messages.extend(markdown_formula_format_issues(
                 f"{artifact.artifact_id}-callout-{callout_index}", callout.content,
             ))
             formula_messages.extend(math_control_issues(callout.title))
@@ -356,7 +356,7 @@ _CRITIC_BLOCKING_CODES = {
 }
 
 
-def _critic_review_issues(
+def critic_review_issues(
     critique: ContentCritiqueDraft,
     *,
     task: ContentTask,
@@ -472,12 +472,12 @@ def content_loop_summary(traces: list[ContentUnitLoopTrace]) -> dict[str, Any]:
     }
 
 
-def _dedupe_review_issues(issues: list[ReviewIssue]) -> list[ReviewIssue]:
+def dedupe_review_issues(issues: list[ReviewIssue]) -> list[ReviewIssue]:
     seen: set[str] = set()
     return [issue for issue in issues if not (issue.issue_id in seen or seen.add(issue.issue_id))]
 
 
-def _unit_context(unit: KnowledgeUnit) -> str:
+def unit_context(unit: KnowledgeUnit) -> str:
     return json.dumps(
         {
             "knowledge_unit_id": unit.artifact_id,
@@ -493,7 +493,7 @@ def _unit_context(unit: KnowledgeUnit) -> str:
     )
 
 
-def _content_prompt_task(task: ContentTask) -> str:
+def content_prompt_task(task: ContentTask) -> str:
     """Render only the task fields used by the explanation Agent."""
 
     return json.dumps(
@@ -509,7 +509,7 @@ def _content_prompt_task(task: ContentTask) -> str:
     )
 
 
-def _content_prompt_unit(unit: KnowledgeUnit) -> str:
+def content_prompt_unit(unit: KnowledgeUnit) -> str:
     """Render the explanation Agent's unit view without duplicate source IDs."""
 
     return json.dumps(
@@ -526,7 +526,7 @@ def _content_prompt_unit(unit: KnowledgeUnit) -> str:
     )
 
 
-def _interactive_prompt_unit(unit: KnowledgeUnit) -> str:
+def interactive_prompt_unit(unit: KnowledgeUnit) -> str:
     """Render the component Agent's unit view."""
 
     return json.dumps(
@@ -540,7 +540,7 @@ def _interactive_prompt_unit(unit: KnowledgeUnit) -> str:
     )
 
 
-def _interactive_prompt_content(artifact: ContentArtifact) -> str:
+def interactive_prompt_content(artifact: ContentArtifact) -> str:
     """Render only learner-facing content needed to design a component."""
 
     return json.dumps(

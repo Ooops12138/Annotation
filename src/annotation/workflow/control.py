@@ -39,7 +39,7 @@ class RunControl:
     def checkpoint(self, kind, value):
         if not self.run_id:
             return
-        from annotation.workflow.persistence import _model_dump
+        from annotation.serialization import model_dump
         with self.lock:
             self.sequence += 1
             directory = checkpoint_directory(self.run_id, self.root)
@@ -47,7 +47,7 @@ class RunControl:
             safe_kind = "".join(c for c in str(kind) if c.isalnum() or c in "-_") or "call"
             path = directory / f"{self.sequence:06d}-{safe_kind}-{uuid.uuid4().hex[:8]}.json"
             temporary = path.with_suffix(f".{uuid.uuid4().hex}.tmp")
-            payload = {"run_id": self.run_id, "kind": kind, "value": _model_dump(value)}
+            payload = {"run_id": self.run_id, "kind": kind, "value": model_dump(value)}
             write_artifact_json(temporary, payload)
             temporary.replace(path)
 

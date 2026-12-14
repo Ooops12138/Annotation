@@ -42,7 +42,7 @@ class ApplyRelationBatchDecision(RelationBatchDecision):
 
 def repair_relationships(engine, unit_ids: list[str]) -> None:
     """Each accepted call consumes pending references; invalid batches are atomic."""
-    from annotation.workflow.blueprint_hierarchy import HierarchyStop, _dependency_order
+    from annotation.workflow.blueprint_hierarchy import HierarchyStop, dependency_order
     engine.trace.reference_resolutions.extend(normalize_relationships(engine.units))
     pending = engine._unresolved(unit_ids, include_candidates=False)
     sequence = 0
@@ -103,7 +103,7 @@ def repair_relationships(engine, unit_ids: list[str]) -> None:
                         raise ValueError("an existing or ambiguous internal reference cannot be classified as external")
                     owner.external_prerequisites = list(dict.fromkeys([*owner.external_prerequisites, ref]))
                 setattr(owner, relation["field"], list(dict.fromkeys(refs)))
-            _dependency_order(list(candidate), candidate, allow_unresolved=True)
+            dependency_order(list(candidate), candidate, allow_unresolved=True)
             return candidate
 
         def validate(decision):

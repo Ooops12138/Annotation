@@ -81,8 +81,8 @@ def _run_response_from_state(result: dict[str, Any], state: dict[str, Any]) -> d
     document = state.get("document")
     report = state.get("review_report")
     run = result.get("run") or {}
-    from annotation.workflow.persistence import _blueprint_loop_summary
-    loop_summary = _blueprint_loop_summary(state)
+    from annotation.artifact_helpers import blueprint_loop_summary
+    loop_summary = blueprint_loop_summary(state)
     content_loop_summary = state.get("content_loop_summary")
     if content_loop_summary is not None:
         content_loop_summary = content_loop_summary.model_dump(mode="json") if hasattr(content_loop_summary, "model_dump") else dict(content_loop_summary)

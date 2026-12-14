@@ -615,7 +615,7 @@ class BlueprintEngine:
                     if issue.severity == "blocking" and (issue.target_id in scope_units or issue.target_id == blueprint.artifact_id)]
         if blocking:
             raise ValueError("; ".join(blocking) + "; use search_units/read_units to resolve relationships")
-        _dependency_order(list(candidate), candidate, allow_unresolved=True)
+        dependency_order(list(candidate), candidate, allow_unresolved=True)
 
     def _blueprint(self, units: list[KnowledgeUnit]) -> LearningBlueprint:
         return LearningBlueprint(artifact_id=f"bp-{self.document.artifact_id}", run_id=self.document.run_id,
@@ -740,7 +740,7 @@ class BlueprintEngine:
             check = validate_blueprint(self._blueprint(list(self.units.values())), valid_source_refs=set(self.blocks))
             blocking = [issue for issue in check.issues if issue.severity == "blocking"]
             if not blocking:
-                return _dependency_order(order, self.units), check.issues
+                return dependency_order(order, self.units), check.issues
             affected = {issue.target_id for issue in blocking}
             if repair or not affected.issubset(self.units):
                 raise HierarchyStop("final_blueprint_invalid:" + ";".join(i.message for i in blocking))
@@ -837,7 +837,7 @@ class BlueprintEngine:
             return None
 
 
-def _dependency_order(order: list[str], units: dict[str, KnowledgeUnit], *, allow_unresolved: bool = False) -> list[str]:
+def dependency_order(order: list[str], units: dict[str, KnowledgeUnit], *, allow_unresolved: bool = False) -> list[str]:
     # Stable topological assembly respects the dependencies selected by the LLM;
     # it never invents pedagogical dependencies from textbook order.
     incoming = {u: set(units[u].prerequisites) & units.keys() for u in units}

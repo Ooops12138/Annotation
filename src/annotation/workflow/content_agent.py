@@ -9,7 +9,7 @@ from annotation.prompt_loader import load_prompt
 from annotation.providers import ProviderError, StructuredGenerationRequest
 from annotation.workflow.budget import PromptBudget
 from annotation.workflow.content import build_context_pack, render_context_pack, candidate_prompt_data
-from annotation.workflow.content_support import _content_prompt_task, _content_prompt_unit
+from annotation.workflow.content_support import content_prompt_task, content_prompt_unit
 from annotation.workflow.models import ContentAgentStep
 from annotation.token_counting import count_tokens
 
@@ -30,8 +30,8 @@ def author_with_tools(provider, state, service):
             CAPABILITIES=json.dumps({'textbook_modes':getattr(service,'available_modes',[]),
                 'web_enabled':getattr(service,'web_enabled',False), 'searches_remaining':2-round_number,
                 'current_results':recent}, ensure_ascii=False),
-            KNOWLEDGE_UNIT_CONTEXT=_content_prompt_unit(state['unit']),
-            CONTENT_TASK=_content_prompt_task(state['task']),
+            KNOWLEDGE_UNIT_CONTEXT=content_prompt_unit(state['unit']),
+            CONTENT_TASK=content_prompt_task(state['task']),
             CONTEXT_PACK=render_context_pack(pack, aliases=True),
             REVISION_CONTEXT=json.dumps(feedback,ensure_ascii=False))
         try:

@@ -326,7 +326,7 @@ def test_split_execution_dependencies_point_to_real_tasks_and_keep_global_order(
 def test_external_prerequisites_survive_teaching_split_and_content_projection():
     import json
     from annotation.workflow.course_architect import teaching_blueprint, _blueprint_context
-    from annotation.workflow.content_support import _content_prompt_unit, _unit_context
+    from annotation.workflow.content_support import content_prompt_unit, unit_context
     unit = _unit("u", "函数极限", [])
     unit.external_prerequisites = ["集合的基本记号"]
     bp = LearningBlueprint(artifact_id="bp", run_id=unit.run_id, version=1,
@@ -337,7 +337,7 @@ def test_external_prerequisites_survive_teaching_split_and_content_projection():
     projected = teaching_blueprint(bp, tasks)
     for child in projected.knowledge_units:
         assert child.external_prerequisites == unit.external_prerequisites
-        assert json.loads(_content_prompt_unit(child))["external_prerequisites"] == unit.external_prerequisites
-        assert json.loads(_unit_context(child))["external_prerequisites"] == unit.external_prerequisites
+        assert json.loads(content_prompt_unit(child))["external_prerequisites"] == unit.external_prerequisites
+        assert json.loads(unit_context(child))["external_prerequisites"] == unit.external_prerequisites
     assert json.loads(_blueprint_context(bp))["knowledge_units"][0]["external_prerequisites"] == unit.external_prerequisites
     assert projected.knowledge_units[1].prerequisites == ["split-0"]

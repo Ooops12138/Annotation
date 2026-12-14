@@ -43,7 +43,7 @@ from annotation.providers import ModelProvider, ProviderError, StructuredGenerat
 from annotation.retrieval import UnifiedRetrievalService
 from annotation.ingestion.semantic_chunker import build_semantic_blocks
 from annotation.workflow.content import render_context_pack
-from annotation.workflow.content_support import _content_artifact_from_draft, _content_hard_check, _content_prompt_task
+from annotation.workflow.content_support import content_artifact_from_draft, content_hard_check, content_prompt_task
 from annotation.workflow.models import (
     ContentDraft, FactCheckAssessmentDraft, FactCheckAssessmentsDraft,
     FactCheckClaimsDraft, FactCheckRetrievalDecision, FactCheckRetrievalPlan,
@@ -438,7 +438,7 @@ def _correct_content(
         CONTEXT_PACK=render_context_pack(context_pack),
         CANDIDATE_ARTIFACT=json.dumps(_dump(content), ensure_ascii=False, indent=2),
         FACT_CHECK_FEEDBACK=json.dumps(feedback, ensure_ascii=False, indent=2),
-        CONTENT_TASK=_content_prompt_task(task),
+        CONTENT_TASK=content_prompt_task(task),
     )
     try:
         response = provider.generate_structured(StructuredGenerationRequest(
@@ -453,7 +453,7 @@ def _correct_content(
     except Exception as exc:
         return None, _failure("content_correction_error", exc)
 
-    candidate = _content_artifact_from_draft(
+    candidate = content_artifact_from_draft(
         draft=draft,
         task=task,
         unit=unit,
@@ -463,7 +463,7 @@ def _correct_content(
         attempt=content.version + 1,
         prompt_version="revise_content_for_fact_check:v5:optional-subject",
     )
-    check = _content_hard_check(
+    check = content_hard_check(
         task=task,
         unit=unit,
         context_pack=context_pack,
@@ -493,7 +493,7 @@ def _correct_quiz(
         CONTEXT_PACK=render_context_pack(context_pack),
         QUIZ_ARTIFACT=json.dumps(_dump(quiz), ensure_ascii=False, indent=2),
         FACT_CHECK_FEEDBACK=json.dumps(feedback, ensure_ascii=False, indent=2),
-        CONTENT_TASK=_content_prompt_task(task),
+        CONTENT_TASK=content_prompt_task(task),
         COURSE_ARCHITECT_DECISION=json.dumps({"quiz_count": task.quiz_count, "acceptance_criteria": task.acceptance_criteria}),
         ACCEPTED_CONTENT=accepted_content_context(accepted_content),
     )

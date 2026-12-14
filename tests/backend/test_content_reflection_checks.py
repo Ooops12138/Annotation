@@ -10,8 +10,8 @@ from annotation.domain.artifacts import (
     ContextPack,
     KnowledgeUnit,
 )
-from annotation.workflow.content_support import _content_hard_check
-from annotation.workflow.content_support import _content_artifact_from_draft
+from annotation.workflow.content_support import content_hard_check
+from annotation.workflow.content_support import content_artifact_from_draft
 from annotation.workflow.models import CalloutDraft, ContentDraft
 
 
@@ -21,8 +21,8 @@ def test_hard_check_rejects_json_decoded_latex_escape_damage(command, field):
     broken = json.loads('{"value":"$' + chr(92) + command + '$"}')["value"]
     draft = ContentDraft(title="title", content=broken if field == "content" else "Valid prose.", source_refs=["src-1"],
         callouts=[CalloutDraft(title="note", content=broken)] if field == "callout" else [])
-    artifact = _content_artifact_from_draft(draft=draft, task=_task(), unit=_unit(), pack=_pack(), run_id=_task().run_id, provider_name="test")
-    check = _content_hard_check(task=_task(), unit=_unit(), context_pack=_pack(), valid_source_refs={"src-1"}, candidate_artifact=artifact)
+    artifact = content_artifact_from_draft(draft=draft, task=_task(), unit=_unit(), pack=_pack(), run_id=_task().run_id, provider_name="test")
+    check = content_hard_check(task=_task(), unit=_unit(), context_pack=_pack(), valid_source_refs={"src-1"}, candidate_artifact=artifact)
     assert check.status == "needs_revision"
     assert any(issue.category == "formula" for issue in check.issues)
 
@@ -30,7 +30,7 @@ def test_hard_check_rejects_json_decoded_latex_escape_damage(command, field):
 def test_valid_json_escaped_math_and_multiline_markdown_are_preserved():
     value = json.loads(r'{"content":"Paragraph.\n\n$\\frac{a}{b} \\neq 0$\n\n$$\\begin{aligned}a&=b\\\\\nc&=d\\end{aligned}$$"}')["content"]
     candidate = _primary(source_refs=["src-1"], content=value)
-    result = _content_hard_check(task=_task(), unit=_unit(), context_pack=_pack(), valid_source_refs={"src-1"}, candidate_artifact=candidate)
+    result = content_hard_check(task=_task(), unit=_unit(), context_pack=_pack(), valid_source_refs={"src-1"}, candidate_artifact=candidate)
     assert result.status == "accepted"
     assert candidate.content == value
 
@@ -43,7 +43,7 @@ def test_evidence_notes_persist_and_require_task_scoped_sources(tmp_path, monkey
     task, unit, pack = _task(), _unit(), _pack()
     draft = ContentDraft(title="title", content="Explanation.", source_refs=["src-1"],
         evidence_notes=[{"claim": "uncertain claim", "reason": "ambiguous wording", "source_refs": ["src-1"]}])
-    artifact = _content_artifact_from_draft(draft=draft, task=task, unit=unit, pack=pack, run_id=task.run_id, provider_name="test")
+    artifact = content_artifact_from_draft(draft=draft, task=task, unit=unit, pack=pack, run_id=task.run_id, provider_name="test")
     artifact.status = "accepted"
     path = write_content_run_artifact(run_id=task.run_id, blueprint_version=task.blueprint_version, tasks=[task], context_packs=[pack],
         artifacts=[artifact], checks={}, provider_metadata={}, root=tmp_path)
@@ -60,7 +60,7 @@ def test_evidence_notes_persist_and_require_task_scoped_sources(tmp_path, monkey
     assert "uncertain claim" not in issue.message and "src-1" not in issue.message
     assert "uncertain claim" not in document.model_dump_json()
     artifact.metadata["evidence_notes"][0]["source_refs"] = ["unknown"]
-    checked = _content_hard_check(task=task, unit=unit, context_pack=pack, valid_source_refs={"src-1"}, candidate_artifact=artifact)
+    checked = content_hard_check(task=task, unit=unit, context_pack=pack, valid_source_refs={"src-1"}, candidate_artifact=artifact)
     assert checked.status == "needs_revision"
 
 
@@ -123,7 +123,7 @@ def test_hard_check_preserves_invalid_sources_and_skips_eligible_candidate() -> 
     task = _task()
     candidate = _primary(source_refs=["unknown-ref"], content="未闭合公式 $x+1 和 i²")
 
-    result = _content_hard_check(
+    result = content_hard_check(
         task=task,
         unit=_unit(),
         context_pack=_pack(),
@@ -145,7 +145,7 @@ def test_hard_check_accepts_a_bound_explanation_without_named_material_section()
         content="定义写作 $x^2$。\n\n代入一个教材例子并逐步说明。",
     )
 
-    result = _content_hard_check(
+    result = content_hard_check(
         task=task,
         unit=_unit(),
         context_pack=_pack(),
@@ -163,7 +163,7 @@ def test_hard_check_blocks_candidate_from_another_run() -> None:
     candidate = _primary(source_refs=["src-1"], content="定义写作 $x^2$。")
     candidate.run_id = "run-other"
 
-    result = _content_hard_check(
+    result = content_hard_check(
         task=task,
         unit=_unit(),
         context_pack=_pack(),
@@ -185,7 +185,7 @@ def test_hard_check_blocks_malformed_optional_callout_metadata() -> None:
     )
     candidate.metadata["callouts"] = "not-a-list"
 
-    result = _content_hard_check(
+    result = content_hard_check(
         task=task,
         unit=_unit(),
         context_pack=_pack(),
@@ -212,7 +212,7 @@ def test_artifact_projection_preserves_model_markdown() -> None:
         source_refs=["src-1"],
     )
 
-    artifact = _content_artifact_from_draft(
+    artifact = content_artifact_from_draft(
         draft=draft,
         task=_task(),
         unit=_unit(),
