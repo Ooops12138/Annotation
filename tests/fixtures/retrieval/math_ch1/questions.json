@@ -3,7 +3,7 @@
   "title": "数学分析第1章：教材检索开发基线",
   "annotation_status": "assistant-authored-not-independently-human-reviewed",
   "annotation_policy": "阅读冻结语料后标注，未使用检索输出构造标签；2=直接支持或必要公式片段，1=部分支持，未标注=0。碎片化内容可由多个块共同支持；标签可能不穷尽所有相关块。",
-  "corpus_sha256": "a62cd42e1cfb085b4ed8b3f3c2916a72ea0d485344bf5551d5903ac7ad3103f6",
+  "corpus_sha256": "d7b233b584fbd54f4f7aed4f0138cfc588e69a6a8023cb561b7c0f532fd748c2",
   "blocks": 1206,
   "pages": 25,
   "questions": [

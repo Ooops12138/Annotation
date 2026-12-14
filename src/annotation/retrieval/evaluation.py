@@ -16,7 +16,7 @@ SUCCESS = {SearchStatus.OK, SearchStatus.NO_RESULTS}
 
 
 def sha256_file(path: str | Path) -> str:
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    return hashlib.sha256(Path(path).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
 def load_dataset(corpus_path: str | Path, questions_path: str | Path):

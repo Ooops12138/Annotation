@@ -60,3 +60,12 @@ def test_errors_are_not_counted_as_successful_no_answer():
     assert summary["error_rounds"] == 6
     assert len(rows) == 2
     assert summary["latency_ms"]["samples"] == 6
+
+
+
+def test_corpus_hash_is_stable_across_git_line_endings(tmp_path):
+    from annotation.retrieval.evaluation import sha256_file
+    lf, crlf = tmp_path / "lf.jsonl", tmp_path / "crlf.jsonl"
+    lf.write_bytes(b'{"text":"same"}\n')
+    crlf.write_bytes(b'{"text":"same"}\r\n')
+    assert sha256_file(lf) == sha256_file(crlf)

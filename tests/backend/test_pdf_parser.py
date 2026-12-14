@@ -5,11 +5,8 @@ import pymupdf
 from annotation.ingestion.pdf_parser import PARSER_VERSION, extraction_warnings, parse_pdf
 
 
-def test_parse_fixture_pdf_to_traceable_blocks() -> None:
-    pdfs = sorted(Path("books").glob("*.pdf"))
-    if not pdfs:
-        return
-    document, blocks = parse_pdf(pdfs[0], run_id="test-run")
+def test_parse_fixture_pdf_to_traceable_blocks(generated_textbook) -> None:
+    document, blocks = parse_pdf(generated_textbook, run_id="test-run")
     assert document.run_id == "test-run"
     assert blocks
     first = blocks[0]
@@ -23,11 +20,8 @@ def test_parse_fixture_pdf_to_traceable_blocks() -> None:
     assert "parser" in document.run_metadata
 
 
-def test_parse_pdf_can_disable_optional_candidates_and_writes_json_markdown(tmp_path: Path) -> None:
-    pdfs = sorted(Path("books").glob("*.pdf"))
-    if not pdfs:
-        return
-    document, blocks = parse_pdf(pdfs[0], run_id="test-artifact", ocr_backend="none", formula_backend="none", artifact_dir=tmp_path)
+def test_parse_pdf_can_disable_optional_candidates_and_writes_json_markdown(tmp_path: Path, generated_textbook) -> None:
+    document, blocks = parse_pdf(generated_textbook, run_id="test-artifact", ocr_backend="none", formula_backend="none", artifact_dir=tmp_path)
     assert (tmp_path / "source.json").is_file()
     assert (tmp_path / "source.md").is_file()
     payload = __import__("json").loads((tmp_path / "source.json").read_text(encoding="utf-8"))

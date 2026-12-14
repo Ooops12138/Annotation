@@ -104,7 +104,7 @@ def test_native_resume_rebuilds_resources_without_repeating_completed_nodes(
     assert "content_retrieval_connection" not in result
 
 
-def test_native_checkpoint_survives_a_new_python_process(monkeypatch, tmp_path):
+def test_native_checkpoint_survives_a_new_python_process(monkeypatch, tmp_path, offline_python_bootstrap):
     _install_source_fixture(monkeypatch)
     control = RunControl("process-resume", root=tmp_path)
 
@@ -140,11 +140,11 @@ print(json.dumps({'status': state['document'].status, 'source_count': len(state[
 """
     env = {
         **os.environ,
-        "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "src"),
+        "PYTHONPATH": os.pathsep.join(filter(None, [str(Path(__file__).resolve().parents[2] / "src"), os.getenv("PYTHONPATH")])),
         "RAG_ENABLED": "false",
     }
     result = subprocess.run(
-        [sys.executable, "-c", script, str(tmp_path)],
+        [sys.executable, "-c", offline_python_bootstrap + script, str(tmp_path)],
         env=env,
         capture_output=True,
         text=True,

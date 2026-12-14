@@ -10,10 +10,10 @@ from annotation.workflow.budget import PromptBudget, encoded_size
 
 
 @pytest.mark.parametrize("text", ["", "abcd", "中文教材", r"$\frac{x}{y}$", "🙂\n<|endoftext|>"])
-def test_reference_counts_are_bpe_tokens_not_character_estimates(text, monkeypatch):
+def test_reference_counts_use_test_encoding(text, monkeypatch, deterministic_encoding):
     monkeypatch.setenv("MODEL_PROVIDER", "deepseek")
     monkeypatch.setenv("MODEL_NAME", "deepseek-flash")
-    expected = len(tiktoken.get_encoding("o200k_base").encode_ordinary(text))
+    expected = len(deterministic_encoding.encode_ordinary(text))
     assert count_tokens(text) == expected
     assert encoded_size(text) == expected
 
@@ -38,3 +38,15 @@ def test_prompt_budget_counts_schema_and_enforces_exact_boundary():
     assert PromptBudget(required, 100).fits(prompt, Output)
     with pytest.raises(ProviderError, match="input/schema budget"):
         PromptBudget(required - 1, 100).check(prompt, Output)
+
+
+def test_production_factory_selects_fixed_reference_encoding(monkeypatch, reference_encoding_factory):
+    calls = []
+    sentinel = object()
+    def get_encoding(name):
+        calls.append(name)
+        return sentinel
+    monkeypatch.setattr(tiktoken, "get_encoding", get_encoding)
+    assert reference_encoding_factory() is sentinel
+    assert reference_encoding_factory() is sentinel
+    assert calls == ["o200k_base"]
