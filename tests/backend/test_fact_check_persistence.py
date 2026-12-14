@@ -139,7 +139,7 @@ def test_fact_check_audit_endpoint_exposes_full_trace(monkeypatch, tmp_path) -> 
     assert run_response.json()["fact_check_summary"] == artifact["summary"]
     assert "unit_traces" not in run_response.json()
 
-    audit_response = client.get(f"/api/runs/{state['run_id']}/fact-check")
+    audit_response = client.get(f"/api/runs/{state['run_id']}/artifacts/fact_check")
     assert audit_response.status_code == 200
     assert audit_response.json()["summary"] == artifact["summary"]
-    assert audit_response.json()["fact_check"]["unit_traces"] == artifact["unit_traces"]
+    assert audit_response.json()["artifact"]["unit_traces"] == artifact["unit_traces"]

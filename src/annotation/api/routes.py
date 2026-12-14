@@ -17,11 +17,8 @@ from fastapi import APIRouter, File, HTTPException, UploadFile
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from annotation.config import BOOKS_DIR, SOURCE_INDEX_PATH, STORAGE_DIR
+from annotation.config import SOURCE_INDEX_PATH, STORAGE_DIR
 from annotation.development import first_book_pdf
-from annotation.domain.artifacts import LearningDocument, RunMetadata
-from annotation.fixtures.demo import demo_document
-from annotation.ingestion.pdf_parser import parse_pdf
 from annotation.api.persistence_service import (
     fact_check_summary,
     interactive_component_summary,
@@ -33,7 +30,7 @@ from annotation.api.persistence_service import (
 )
 from annotation.providers import create_provider_from_env
 from annotation.prompt_loader import list_prompt_profiles, validate_prompt_profile
-from annotation.retrieval import index_source_blocks, search_source_blocks
+from annotation.retrieval import search_source_blocks
 from annotation.workflow import run_minimal_workflow
 from annotation.workflow.control import RunControl, RunStopped
 from annotation.workflow.checkpoints import resumable_checkpoint
@@ -270,25 +267,8 @@ def health() -> dict[str, str]:
     return {"status": "ok", "service": "annotation-api", "version": "0.1.0"}
 
 
-@router.get("/api/demo-document", response_model=LearningDocument)
-def get_demo_document() -> LearningDocument:
-    return demo_document()
 
 
-@router.get("/api/run-metadata", response_model=RunMetadata)
-def get_run_metadata() -> RunMetadata:
-    try:
-        provider = create_provider_from_env()
-        provider_name, model, config_version = provider.provider, provider.model, provider.config_version
-    except Exception:
-        provider_name, model, config_version = "unknown", "unknown", "invalid-config"
-    return RunMetadata(
-        run_id="run-demo-001",
-        status="configured",
-        provider=provider_name,
-        model=model,
-        config_version=config_version,
-    )
 
 
 @router.get("/api/prompt-profiles")
@@ -500,56 +480,8 @@ def get_run(run_id: str) -> dict[str, Any]:
         repo.close()
 
 
-@router.get("/api/runs/{run_id}/fact-check")
-def get_run_fact_check(run_id: str) -> dict[str, Any]:
-    """Return the full A-003 trace only through its dedicated audit endpoint."""
-
-    repo = repository()
-    try:
-        loaded = load_run_payload(repo, run_id)
-        if not loaded:
-            raise HTTPException(status_code=404, detail=f"未找到运行：{run_id}")
-        row = _artifact_row(loaded.get("artifacts", []), 'fact_check')
-        if not row:
-            raise HTTPException(status_code=404, detail=f"该运行没有事实核查记录：{run_id}")
-        artifact_payload = _read_artifact_payload(row.get("path"))
-        if artifact_payload is None:
-            raise HTTPException(status_code=404, detail=f"事实核查工件不可读取：{run_id}")
-        return {
-            "status": "ok",
-            "run_id": run_id,
-            "summary": loaded.get("fact_check_summary") or artifact_payload.get("summary"),
-            "fact_check": artifact_payload.get("fact_check", artifact_payload),
-            "artifact_path": row.get("path"),
-        }
-    finally:
-        repo.close()
 
 
-@router.get("/api/runs/{run_id}/interactive-components")
-def get_run_interactive_components(run_id: str) -> dict[str, Any]:
-    """Expose the full A-004 audit artifact only on its dedicated endpoint."""
-
-    repo = repository()
-    try:
-        loaded = load_run_payload(repo, run_id)
-        if not loaded:
-            raise HTTPException(status_code=404, detail=f"未找到运行：{run_id}")
-        row = _artifact_row(loaded.get("artifacts", []), 'interactive_component')
-        if not row:
-            raise HTTPException(status_code=404, detail=f"该运行没有交互组件记录：{run_id}")
-        artifact_payload = _read_artifact_payload(row.get("path"))
-        if artifact_payload is None:
-            raise HTTPException(status_code=404, detail=f"交互组件工件不可读取：{run_id}")
-        return {
-            "status": "ok",
-            "run_id": run_id,
-            "summary": loaded.get("interactive_component_summary") or artifact_payload.get("summary"),
-            "interactive_components": artifact_payload,
-            "artifact_path": row.get("path"),
-        }
-    finally:
-        repo.close()
 
 
 @router.get("/api/documents/{document_id}")
@@ -569,43 +501,38 @@ def get_document_version(document_id: str, version: int) -> dict[str, Any]:
     return get_document(document_id, version=version)
 
 
-@router.get("/api/source-preview")
-def get_source_preview() -> dict[str, object]:
-    """Parse the first PDF in books/ for local demo verification."""
-    pdfs = sorted(BOOKS_DIR.glob("*.pdf"))
-    if not pdfs:
-        return {"status": "missing", "message": f"books/ 中没有教材 PDF（查找位置：{BOOKS_DIR}）"}
-    document, blocks = parse_pdf(pdfs[0])
-    STORAGE_DIR.mkdir(parents=True, exist_ok=True)
-    indexed_count = index_source_blocks(str(SOURCE_INDEX_PATH), blocks)
-    return {
-        "status": "ok",
-        "document": document.model_dump(mode="json"),
-        "block_count": len(blocks),
-        "indexed_count": indexed_count,
-        "warnings": document.warnings,
-        "run_metadata": document.run_metadata,
-        "artifact_paths": {
-            "json": document.run_metadata.get("json_path"),
-            "markdown": document.run_metadata.get("markdown_path"),
-        },
-        "sample_blocks": [block.model_dump(mode="json") for block in blocks[:5]],
-    }
+
+
+
+
+@router.get("/api/runs/{run_id}/artifacts/{kind}")
+def get_run_artifact(run_id: str, kind: str) -> dict[str, Any]:
+    """Read a supported audit artifact with one response contract."""
+    if kind not in {"fact_check", "interactive_component"}:
+        raise HTTPException(status_code=404, detail="不支持的工件类型")
+    repo = repository()
+    try:
+        loaded = load_run_payload(repo, run_id)
+        if not loaded:
+            raise HTTPException(status_code=404, detail="运行不存在")
+        row = _artifact_row(loaded.get("artifacts", []), kind)
+        payload = _read_artifact_payload(row.get("path"))
+        if payload is None:
+            raise HTTPException(status_code=404, detail="工件不存在或无法读取")
+        artifact = payload.get("fact_check", payload) if kind == "fact_check" else payload
+        return {"status": "ok", "run_id": run_id, "kind": kind,
+                "summary": loaded.get(f"{kind}_summary") or payload.get("summary"),
+                "artifact": artifact, "artifact_path": row.get("path")}
+    finally:
+        repo.close()
 
 
 @router.get("/api/source-search")
 def source_search(query: str, limit: int = 10) -> dict[str, object]:
-    """Search the local FTS5 source index and retain exact source references."""
-    pdfs = sorted(BOOKS_DIR.glob("*.pdf"))
-    if not pdfs:
-        return {"status": "missing", "results": []}
-    document, blocks = parse_pdf(pdfs[0])
-    STORAGE_DIR.mkdir(parents=True, exist_ok=True)
-    index_source_blocks(str(SOURCE_INDEX_PATH), blocks)
-    results = search_source_blocks(str(SOURCE_INDEX_PATH), query, limit=limit)
-    return {
-        "status": "ok",
-        "query": query,
-        "document_id": document.artifact_id,
-        "results": [result.__dict__ for result in results],
-    }
+    """Search the durable library index built when workflow sources are persisted."""
+    # An empty library has no evidence to search. This route never parses PDFs.
+    if not SOURCE_INDEX_PATH.is_file():
+        return {"status": "missing", "query": query, "results": []}
+    results = search_source_blocks(str(SOURCE_INDEX_PATH), query, limit=max(1, min(limit, 100)))
+    return {"status": "ok", "query": query,
+            "results": [result.__dict__ for result in results]}
