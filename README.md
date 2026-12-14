@@ -122,8 +122,8 @@ uv sync --extra dev --extra rag --extra rag-local-embeddings --link-mode copy
 事实核查仍维持现有 FTS5，学习者页面不增加检索控件。
 
 2026-10-21 已完成真实 CPU 与硅基流动 API 评估、独立进程索引复用及 API 自动选择验证。
-本机对比见 [检索结果对比](results/retrieval/comparison.md)，API 逐题报告见
-[BGE-M3 评估](results/retrieval/siliconflow-api/report.md)。当前章节上 API 纯向量 Recall@5 为
+本机对比见 检索结果对比（本地文档，未入库：`results/retrieval/comparison.md`），API 逐题报告见
+BGE-M3 评估（本地文档，未入库：`results/retrieval/siliconflow-api/report.md`）。当前章节上 API 纯向量 Recall@5 为
 30.79%，本地为 33.76%；API 没有在这份开发基线上整体胜出，无答案误召回仍存在。
 这些运行产物保留在本机，不随源码提交。
 
@@ -238,17 +238,17 @@ SQLite artifact 索引中。题目通过结构、答案和来源检查后才进�
 
 ## 文档入口
 
-- [单章复评（2026-10-22）](docs/p0-reevaluation-2026-10-22.md)：已有真实运行的结构核对、内容初评、运行状态冲突与当前 PDF 分窗预检；未新增付费调用。
-- [复评问题修复（2026-10-22）](docs/p0-fixes-2026-10-22.md)：状态优先级、零命中证据占位、事实补查、覆盖检查及数学修订候选；包含续跑快照纠正和历史数据库备份记录。
+- 单章复评（2026-10-22）（本地文档，未入库：`docs/p0-reevaluation-2026-10-22.md`）：已有真实运行的结构核对、内容初评、运行状态冲突与当前 PDF 分窗预检；未新增付费调用。
+- 复评问题修复（2026-10-22）（本地文档，未入库：`docs/p0-fixes-2026-10-22.md`）：状态优先级、零命中证据占位、事实补查、覆盖检查及数学修订候选；包含续跑快照纠正和历史数据库备份记录。
 - [TODO.md](TODO.md)：下一窗口只读这里，按清单推进。
-- [tasks/backlog.md](tasks/backlog.md)：当前任务边界和完成定义。
-- [docs/requirements.md](docs/requirements.md)：当前需求与 P0 范围。
-- [docs/architecture.md](docs/architecture.md)：当前数据流和模块边界。
-- [docs/decisions.md](docs/decisions.md)：仍然有效的架构决策。
+- tasks/backlog.md（本地文档，未入库：`tasks/backlog.md`）：当前任务边界和完成定义。
+- docs/requirements.md（本地文档，未入库：`docs/requirements.md`）：当前需求与 P0 范围。
+- docs/architecture.md（本地文档，未入库：`docs/architecture.md`）：当前数据流和模块边界。
+- docs/decisions.md（本地文档，未入库：`docs/decisions.md`）：仍然有效的架构决策。
 - [MOCK_STRATEGY.md](MOCK_STRATEGY.md)：mock、离线 fixture、测试替身与真实 provider 的边界及迁移顺序。
-- [documents/wed_design.md](documents/wed_design.md)：学习者页面的视觉与交互规范。
-- [documents/ai_textbook_project_docs/README.md](documents/ai_textbook_project_docs/README.md)：教材 Agent 设计索引。
-- [docs/archive/2026-09-11/](docs/archive/2026-09-11/)：已完成工作的原始记录、旧计划和详细评估。
+- documents/wed_design.md（本地文档，未入库：`documents/wed_design.md`）：学习者页面的视觉与交互规范。
+- documents/ai_textbook_project_docs/README.md（本地文档，未入库：`documents/ai_textbook_project_docs/README.md`）：教材 Agent 设计索引。
+- docs/archive/2026-09-11/（本地文档，未入库：`docs/archive/2026-09-11/`）：已完成工作的原始记录、旧计划和详细评估。
 
 `books/`、`storage/` 和模型调用日志只用于本地开发，不提交教材、密钥或运行产物。
 
