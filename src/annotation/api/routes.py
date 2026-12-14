@@ -8,10 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-try:
-    import pymupdf as fitz
-except ImportError:  # pragma: no cover
-    import fitz  # type: ignore
+import pymupdf as fitz
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from starlette.concurrency import run_in_threadpool
