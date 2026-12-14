@@ -14,7 +14,7 @@ from annotation.artifact_helpers import (
     content_loop_summary as summarize_content_loop, fact_check_summary,
     interactive_component_summary, safe_run_id,
 )
-from annotation.config import first_book_pdf
+from annotation.development import first_book_pdf
 from annotation.prompt_archive import read_artifact_json
 from annotation.domain.artifacts import LearningDocument, ReviewReport
 from annotation.persistence import DEFAULT_DATABASE_PATH, PersistenceRepository, project_document_status

@@ -7,7 +7,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from annotation.config import STORAGE_DIR, first_book_pdf
+from annotation.config import STORAGE_DIR
+from annotation.development import first_book_pdf
 from annotation.artifact_storage import artifact_directory
 from annotation.domain.artifacts import (
     CalloutNode,

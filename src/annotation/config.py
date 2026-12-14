@@ -28,149 +28,77 @@ INTERACTIVE_COMPONENT_MAX_ATTEMPTS = 3
 MODEL_MAX_OUTPUT_TOKENS = 8000
 
 
-def model_max_output_tokens(value: int | str | None = None) -> int:
-    """Return the shared upper bound for structured model responses.
+# Defaults describe normal operation; limits remain independent safety bounds.
+MODEL_MAX_OUTPUT_TOKENS_LIMIT = 32000
+BLUEPRINT_MAX_ATTEMPTS_LIMIT = 3
+CONTENT_REFLECTION_MAX_ATTEMPTS_LIMIT = 3
+INTERACTIVE_COMPONENT_MAX_ATTEMPTS_LIMIT = 3
+FACT_CHECK_MAX_CORRECTIONS_LIMIT = 2
+FACT_CHECK_MAX_CLAIMS_PER_UNIT_LIMIT = 50
+FACT_CHECK_WEB_QUERY_LIMIT_MAXIMUM = 20
+WEB_SEARCH_MAX_RESULTS_LIMIT = 100
 
-    Long Blueprint/component JSON objects are otherwise easy to truncate. The
-    value remains configurable because OpenAI-compatible providers expose
-    different output limits.
-    """
 
-    raw_value = value if value is not None else os.getenv("MODEL_MAX_OUTPUT_TOKENS")
-    if raw_value is None or raw_value == "":
-        return MODEL_MAX_OUTPUT_TOKENS
+def bounded_env_int(name: str, value: int | str | None = None, *, default: int,
+                    minimum: int, maximum: int, clamp_minimum: bool = False) -> int:
+    """Read an integer, reject invalid input and retain legacy upper clamping."""
+    raw = value if value is not None else os.getenv(name)
+    if raw is None or raw == "":
+        return default
     try:
-        tokens = int(raw_value)
+        number = int(raw)
     except (TypeError, ValueError) as exc:
-        raise ValueError("MODEL_MAX_OUTPUT_TOKENS must be an integer from 1000 to 32000") from exc
-    if tokens < 1000:
-        raise ValueError("MODEL_MAX_OUTPUT_TOKENS must be at least 1000")
-    return min(tokens, 32000)
+        raise ValueError(f"{name} must be an integer from {minimum} to {maximum}") from exc
+    if number < minimum and not clamp_minimum:
+        raise ValueError(f"{name} must be at least {minimum}")
+    return max(minimum, min(number, maximum))
+
+
+def model_max_output_tokens(value: int | str | None = None) -> int:
+    """Return the bounded shared output budget for structured responses."""
+    return bounded_env_int("MODEL_MAX_OUTPUT_TOKENS", value, default=MODEL_MAX_OUTPUT_TOKENS,
+                           minimum=1000, maximum=MODEL_MAX_OUTPUT_TOKENS_LIMIT)
 
 
 def blueprint_max_attempts(value: int | str | None = None) -> int:
-    """Return the configured Blueprint loop limit, bounded to one through three.
-
-    An explicit value is useful for deterministic tests. Invalid values fail
-    loudly instead of silently turning a configuration mistake into an
-    unbounded or zero-attempt run.
-    """
-
-    raw_value: int | str | None = value
-    if raw_value is None:
-        raw_value = os.getenv("BLUEPRINT_MAX_ATTEMPTS")
-    if raw_value is None or raw_value == "":
-        return BLUEPRINT_MAX_ATTEMPTS
-    try:
-        attempts = int(raw_value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("BLUEPRINT_MAX_ATTEMPTS must be an integer from 1 to 3") from exc
-    if attempts < 1:
-        raise ValueError("BLUEPRINT_MAX_ATTEMPTS must be at least 1")
-    return min(attempts, BLUEPRINT_MAX_ATTEMPTS)
+    """Return the configured Blueprint loop limit, bounded to one through three."""
+    return bounded_env_int("BLUEPRINT_MAX_ATTEMPTS", value, default=BLUEPRINT_MAX_ATTEMPTS,
+                           minimum=1, maximum=BLUEPRINT_MAX_ATTEMPTS_LIMIT)
 
 
 def content_reflection_max_attempts(value: int | str | None = None) -> int:
     """Return the bounded per-unit content reflection loop limit."""
-
-    raw_value: int | str | None = value
-    if raw_value is None:
-        raw_value = os.getenv("CONTENT_REFLECTION_MAX_ATTEMPTS")
-    if raw_value is None or raw_value == "":
-        return CONTENT_REFLECTION_MAX_ATTEMPTS
-    try:
-        attempts = int(raw_value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("CONTENT_REFLECTION_MAX_ATTEMPTS must be an integer from 1 to 3") from exc
-    if attempts < 1:
-        raise ValueError("CONTENT_REFLECTION_MAX_ATTEMPTS must be at least 1")
-    return min(attempts, CONTENT_REFLECTION_MAX_ATTEMPTS)
+    return bounded_env_int("CONTENT_REFLECTION_MAX_ATTEMPTS", value, default=CONTENT_REFLECTION_MAX_ATTEMPTS,
+                           minimum=1, maximum=CONTENT_REFLECTION_MAX_ATTEMPTS_LIMIT)
 
 
 def interactive_component_max_attempts(value: int | str | None = None) -> int:
     """Return the bounded A-004 generation/revision attempt limit."""
-
-    raw_value: int | str | None = value
-    if raw_value is None:
-        raw_value = os.getenv("INTERACTIVE_COMPONENT_MAX_ATTEMPTS")
-    if raw_value is None or raw_value == "":
-        return INTERACTIVE_COMPONENT_MAX_ATTEMPTS
-    try:
-        attempts = int(raw_value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("INTERACTIVE_COMPONENT_MAX_ATTEMPTS must be an integer from 1 to 3") from exc
-    if attempts < 1:
-        raise ValueError("INTERACTIVE_COMPONENT_MAX_ATTEMPTS must be at least 1")
-    return min(attempts, INTERACTIVE_COMPONENT_MAX_ATTEMPTS)
+    return bounded_env_int("INTERACTIVE_COMPONENT_MAX_ATTEMPTS", value, default=INTERACTIVE_COMPONENT_MAX_ATTEMPTS,
+                           minimum=1, maximum=INTERACTIVE_COMPONENT_MAX_ATTEMPTS_LIMIT)
 
 
 def fact_check_max_corrections(value: int | str | None = None) -> int:
     """Return the independent A-003 correction limit, capped at two."""
-
-    raw_value: int | str | None = value
-    if raw_value is None:
-        raw_value = os.getenv("FACT_CHECK_MAX_CORRECTIONS")
-    if raw_value is None or raw_value == "":
-        return FACT_CHECK_MAX_CORRECTIONS
-    try:
-        corrections = int(raw_value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("FACT_CHECK_MAX_CORRECTIONS must be an integer from 0 to 2") from exc
-    if corrections < 0:
-        raise ValueError("FACT_CHECK_MAX_CORRECTIONS must be at least 0")
-    return min(corrections, FACT_CHECK_MAX_CORRECTIONS)
+    return bounded_env_int("FACT_CHECK_MAX_CORRECTIONS", value, default=FACT_CHECK_MAX_CORRECTIONS,
+                           minimum=0, maximum=FACT_CHECK_MAX_CORRECTIONS_LIMIT)
 
 
 def fact_check_max_claims_per_unit(value: int | str | None = None) -> int:
     """Return the bounded claim-extraction budget for one knowledge unit."""
-
-    raw_value: int | str | None = value
-    if raw_value is None:
-        raw_value = os.getenv("FACT_CHECK_MAX_CLAIMS_PER_UNIT")
-    if raw_value is None or raw_value == "":
-        return FACT_CHECK_MAX_CLAIMS_PER_UNIT
-    try:
-        claims = int(raw_value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("FACT_CHECK_MAX_CLAIMS_PER_UNIT must be an integer from 1 to 50") from exc
-    if claims < 1:
-        raise ValueError("FACT_CHECK_MAX_CLAIMS_PER_UNIT must be at least 1")
-    return min(claims, 50)
+    return bounded_env_int("FACT_CHECK_MAX_CLAIMS_PER_UNIT", value, default=FACT_CHECK_MAX_CLAIMS_PER_UNIT,
+                           minimum=1, maximum=FACT_CHECK_MAX_CLAIMS_PER_UNIT_LIMIT)
 
 
 def fact_check_web_enabled(value: bool | str | None = None) -> bool:
-    """Return whether the optional external evidence skill may make requests."""
-
-    raw_value: bool | str | None = value
-    if raw_value is None:
-        raw_value = os.getenv("FACT_CHECK_WEB_ENABLED")
-    if isinstance(raw_value, bool):
-        return raw_value
-    if raw_value is None or raw_value == "":
-        return False
-    normalized = str(raw_value).strip().lower()
-    if normalized in {"1", "true", "yes", "on"}:
-        return True
-    if normalized in {"0", "false", "no", "off"}:
-        return False
-    raise ValueError("FACT_CHECK_WEB_ENABLED must be a boolean")
+    """Deprecated alias of web_search_enabled; WEB_SEARCH_ENABLED takes precedence."""
+    return web_search_enabled(value)
 
 
 def fact_check_web_query_limit(value: int | str | None = None) -> int:
     """Return the bounded external-query budget for one knowledge unit."""
-
-    raw_value: int | str | None = value
-    if raw_value is None:
-        raw_value = os.getenv("FACT_CHECK_WEB_QUERY_LIMIT")
-    if raw_value is None or raw_value == "":
-        return FACT_CHECK_WEB_QUERY_LIMIT
-    try:
-        queries = int(raw_value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("FACT_CHECK_WEB_QUERY_LIMIT must be an integer from 0 to 20") from exc
-    if queries < 0:
-        raise ValueError("FACT_CHECK_WEB_QUERY_LIMIT must be at least 0")
-    return min(queries, 20)
+    return bounded_env_int("FACT_CHECK_WEB_QUERY_LIMIT", value, default=FACT_CHECK_WEB_QUERY_LIMIT,
+                           minimum=0, maximum=FACT_CHECK_WEB_QUERY_LIMIT_MAXIMUM)
 
 
 def fact_check_additional_retrieval_enabled(value: bool | str | None = None) -> bool:
@@ -188,7 +116,22 @@ def fact_check_additional_retrieval_enabled(value: bool | str | None = None) -> 
 
 
 def web_search_enabled(value: bool | str | None = None) -> bool:
-    return fact_check_web_enabled(value if value is not None else os.getenv("WEB_SEARCH_ENABLED"))
+    """One switch for all web retrieval; the old fact-check env is a fallback."""
+    raw = value
+    if raw is None:
+        raw = os.getenv("WEB_SEARCH_ENABLED")
+        if raw is None or raw == "":
+            raw = os.getenv("FACT_CHECK_WEB_ENABLED")
+    if isinstance(raw, bool):
+        return raw
+    if raw is None or raw == "":
+        return False
+    normalized = str(raw).strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError("WEB_SEARCH_ENABLED must be a boolean")
 
 
 def web_search_allowed_domains() -> list[str]:
@@ -200,8 +143,10 @@ def web_search_timeout_seconds() -> float:
     return float(os.getenv("WEB_SEARCH_TIMEOUT_SECONDS", str(WEB_SEARCH_TIMEOUT_SECONDS)))
 
 
-def web_search_max_results() -> int:
-    return max(1, min(int(os.getenv("WEB_SEARCH_MAX_RESULTS", str(WEB_SEARCH_MAX_RESULTS))), 100))
+def web_search_max_results(value: int | str | None = None) -> int:
+    """Return the configured bounded integer."""
+    return bounded_env_int("WEB_SEARCH_MAX_RESULTS", value, default=WEB_SEARCH_MAX_RESULTS,
+                           minimum=1, maximum=WEB_SEARCH_MAX_RESULTS_LIMIT, clamp_minimum=True)
 
 
 def rag_enabled() -> bool:
@@ -240,10 +185,3 @@ def embedding_config() -> dict[str, str]:
     if provider == "api" and not config["api_key"]:
         raise ValueError("RAG_EMBEDDING_API_KEY is required for API embeddings")
     return config
-
-
-def first_book_pdf() -> Path:
-    pdfs = sorted(BOOKS_DIR.glob("*.pdf"))
-    if not pdfs:
-        raise FileNotFoundError(f"books/ 中没有教材 PDF: {BOOKS_DIR}")
-    return pdfs[0]

@@ -17,7 +17,8 @@ from fastapi import APIRouter, File, HTTPException, UploadFile
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from annotation.config import BOOKS_DIR, SOURCE_INDEX_PATH, STORAGE_DIR, first_book_pdf
+from annotation.config import BOOKS_DIR, SOURCE_INDEX_PATH, STORAGE_DIR
+from annotation.development import first_book_pdf
 from annotation.domain.artifacts import LearningDocument, RunMetadata
 from annotation.fixtures.demo import demo_document
 from annotation.ingestion.pdf_parser import parse_pdf

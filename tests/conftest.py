@@ -18,6 +18,8 @@ os.environ["BLUEPRINT_CACHE_PATH"] = str(Path(_storage.name) / "cache" / "bluepr
 os.environ["RAG_CHROMA_PATH"] = str(Path(_storage.name) / "chroma")
 
 
+# Tests explicitly opt into local development defaults.
+os.environ["ANNOTATION_DEV_SEED_BOOK"] = "true"
 os.environ["MODEL_PROFILE"] = "offline"
 os.environ["MODEL_PROVIDER"] = ""
 os.environ["MODEL_NAME"] = "offline-fixture"
