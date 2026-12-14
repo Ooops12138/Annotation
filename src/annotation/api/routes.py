@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -13,6 +14,7 @@ except ImportError:  # pragma: no cover
     import fitz  # type: ignore
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from annotation.config import BOOKS_DIR, SOURCE_INDEX_PATH, STORAGE_DIR, first_book_pdf
@@ -40,6 +42,8 @@ from annotation.run_state import RUN_STAGES as _RUN_STAGES, publish_run_progress
 
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 
 
 class RunRequest(BaseModel):
@@ -74,7 +78,7 @@ def _book_for_run(repo: Any, book_id: str | None = None) -> dict[str, Any]:
     try:
         return repo.register_book(first_book_pdf())
     except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=404, detail="没有可用教材，请先上传 PDF") from exc
 
 
 def _run_response_from_state(result: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
@@ -83,25 +87,8 @@ def _run_response_from_state(result: dict[str, Any], state: dict[str, Any]) -> d
     run = result.get("run") or {}
     from annotation.artifact_helpers import blueprint_loop_summary
     loop_summary = blueprint_loop_summary(state)
-    content_loop_summary = state.get("content_loop_summary")
-    if content_loop_summary is not None:
-        content_loop_summary = content_loop_summary.model_dump(mode="json") if hasattr(content_loop_summary, "model_dump") else dict(content_loop_summary)
-        if state.get("content_loop_status") and not content_loop_summary.get("final_status"):
-            content_loop_summary["final_status"] = state["content_loop_status"]
-        if state.get("content_loop_trace_path"):
-            content_loop_summary["trace_path"] = state["content_loop_trace_path"]
-    elif state.get("content_loop_traces"):
-        traces = [item.model_dump(mode="json") if hasattr(item, "model_dump") else dict(item) for item in state["content_loop_traces"]]
-        statuses = [str(item.get("final_status") or item.get("status") or "") for item in traces]
-        content_loop_summary = {
-            "unit_count": len(traces),
-            "accepted_count": sum(status == "accepted" for status in statuses),
-            "blocked_count": sum(status == "blocked" for status in statuses),
-            "failed_count": sum(status == "failed" for status in statuses),
-            "attempt_count": sum(len(item.get("attempts") or []) for item in traces),
-            "final_status": "failed" if "failed" in statuses else "blocked" if "blocked" in statuses else "accepted",
-            "trace_path": state.get("content_loop_trace_path"),
-        }
+    from annotation.artifact_helpers import content_loop_summary as summarize_content_loop
+    content_loop_summary = summarize_content_loop(state)
     fact_check_compact_summary = fact_check_summary(state)
     interactive_component_compact_summary = interactive_component_summary(state)
     blocked = (
@@ -129,6 +116,7 @@ def _run_response_from_state(result: dict[str, Any], state: dict[str, Any]) -> d
             and hasattr(state.get("quiz_coverage_report"), "model_dump")
             else state.get("quiz_coverage_report")
         ),
+        "content_artifact_path": state.get("content_artifact_path"),
         "quiz_artifact_path": state.get("quiz_artifact_path"),
         "artifacts": result.get("artifacts", {}),
         "errors": list(state.get("errors", [])),
@@ -181,8 +169,9 @@ def _execute_run(*, book: dict[str, Any], requested_run_id: str | None = None, o
                 config_version=provider.config_version,
             )
         except Exception as exc:
-            update_run_progress(repo, run_id, status="failed", error=str(exc))
-            raise HTTPException(status_code=500, detail=f"模型配置失败：{exc}") from exc
+            logger.exception("Cannot configure provider for run %s", run_id)
+            update_run_progress(repo, run_id, status="failed", error="模型配置失败")
+            raise HTTPException(status_code=500, detail="模型配置失败，请检查服务端日志") from exc
 
         try:
             existing_documents = repo.list_documents(book["book_id"])
@@ -210,7 +199,7 @@ def _execute_run(*, book: dict[str, Any], requested_run_id: str | None = None, o
                     run_control.committing = True
                 result = persist_workflow_result(
                     repo, book=book, state=state, origin=origin,
-                    publish_document=getattr(provider, "profile", "live") == "live",
+                    publish_document=bool(getattr(getattr(provider, "capabilities", None), "allows_document_publication", False)),
                 )
             progress = {}
             if result["run"].get("status") == "succeeded":
@@ -219,14 +208,15 @@ def _execute_run(*, book: dict[str, Any], requested_run_id: str | None = None, o
             result["run"] = repo.get_run(run_id)
             return {"stored": False, "state": state, "result": result}
         except RunStopped as exc:
-            update_run_progress(repo, run_id, {"stop_reason": str(exc)},
-                                status="cancelled", error=str(exc))
+            update_run_progress(repo, run_id, {"stop_reason": "user_requested_stop"},
+                                status="cancelled", error="运行已停止")
             return {"stored": False, "state": {"run_id": run_id, "workflow_status": "cancelled"}, "result": {"run": repo.get_run(run_id), "artifacts": {}}}
         except HTTPException:
             raise
         except Exception as exc:
-            update_run_progress(repo, run_id, status="failed", error=str(exc))
-            raise HTTPException(status_code=500, detail=f"工作流运行失败：{exc}") from exc
+            logger.exception("Workflow execution failed for run %s", run_id)
+            update_run_progress(repo, run_id, status="failed", error="工作流运行失败")
+            raise HTTPException(status_code=500, detail="工作流运行失败，请检查服务端日志") from exc
     finally:
         repo.close()
 
@@ -238,6 +228,7 @@ def _background_run(book: dict[str, Any], run_id: str, source_run_id: str | None
         _execute_run(book=book, requested_run_id=run_id, allow_existing_running=True, run_control=control,
                      origin="resume" if source_run_id else "workflow", resume_from_run_id=source_run_id)
     except Exception:
+        logger.exception("Background run %s failed", run_id)
         # _execute_run records terminal failure; the worker must not surface
         # an unhandled exception to the server process.
         return
@@ -318,11 +309,20 @@ def get_library() -> dict[str, Any]:
 @router.post("/api/books")
 async def upload_book(file: UploadFile = File(...)) -> dict[str, Any]:
     filename = Path(file.filename or "textbook.pdf").name
-    if not filename.lower().endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="只支持 PDF 教材")
-    data = await file.read()
-    if not data:
-        raise HTTPException(status_code=400, detail="上传文件为空")
+    try:
+        if not filename.lower().endswith(".pdf"):
+            raise HTTPException(status_code=400, detail="只支持 PDF 教材")
+        data = await file.read(MAX_UPLOAD_BYTES + 1)
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="教材 PDF 超过 50 MiB 大小上限")
+        if not data:
+            raise HTTPException(status_code=400, detail="上传文件为空")
+        return await run_in_threadpool(_register_uploaded_book, data, filename)
+    finally:
+        await file.close()
+
+
+def _register_uploaded_book(data: bytes, filename: str) -> dict[str, Any]:
     digest = hashlib.sha256(data).hexdigest()
     upload_dir = STORAGE_DIR / "uploads"
     upload_dir.mkdir(parents=True, exist_ok=True)
@@ -334,7 +334,8 @@ async def upload_book(file: UploadFile = File(...)) -> dict[str, Any]:
                 page_count = int(parsed.page_count)
                 pdf_title = (parsed.metadata or {}).get("title") or Path(filename).stem
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"无法读取 PDF：{exc}") from exc
+            logger.exception("Cannot parse uploaded PDF")
+            raise HTTPException(status_code=400, detail="无法读取 PDF 教材") from exc
         repo = repository()
         try:
             reused = repo.get_book_by_sha256(digest) is not None
@@ -351,12 +352,74 @@ async def upload_book(file: UploadFile = File(...)) -> dict[str, Any]:
         temporary.unlink(missing_ok=True)
 
 
+
+
+def _artifact_row(artifacts: list[dict[str, Any]], kind: str) -> dict[str, Any]:
+    return next((item for item in artifacts if item.get("kind") == kind), {})
+
+
+def _normalize_run_response(payload: dict[str, Any]) -> dict[str, Any]:
+    run = payload.get("run") or {}
+    metadata = run.get("metadata") or {}
+    document = payload.get("document") or {}
+    result = {
+        "status": "running", "run_id": run.get("run_id"), "book_id": run.get("book_id"),
+        "run": run, "progress": metadata.get("progress"),
+        "document": None, "document_id": document.get("document_id"),
+        "document_status": document.get("status"), "source_locations": {},
+        "review_report": None, "review_status": None, "artifacts": {},
+        "quiz_artifacts": [], "quiz_coverage": None, "content_artifact_path": None,
+        "quiz_artifact_path": None, "fact_check_summary": None, "fact_check_artifact_path": None,
+        "interactive_component_summary": None, "interactive_component_artifact_path": None,
+        "blueprint_loop": None, "content_loop": None,
+        "errors": [run["error"]] if run.get("error") else [],
+        "warnings": list(metadata.get("warnings") or []),
+    }
+    result.update(payload)
+    if result.get("document_id") is None:
+        result["document_id"] = document.get("document_id")
+    return result
+
+
+def _stored_run_response(loaded: dict[str, Any]) -> dict[str, Any]:
+    content_row = _artifact_row(loaded.get("artifacts", []), 'content') or {}
+    content_payload = _read_artifact_payload(content_row.get("path")) or {}
+    quiz_row = _artifact_row(loaded.get("artifacts", []), 'quiz') or {}
+    quiz_payload = _read_artifact_payload(quiz_row.get("path")) or {}
+    fact_check_row = _artifact_row(loaded.get("artifacts", []), 'fact_check') or {}
+    interactive_component_row = _artifact_row(loaded.get("artifacts", []), 'interactive_component') or {}
+    return {
+        "status": "ok" if loaded.get("run", {}).get("status") == "succeeded" else loaded.get("status", "error"),
+        "run": loaded.get("run"),
+        "document": loaded.get("document"),
+        "document_id": loaded.get("document_record", {}).get("document_id"),
+        "source_locations": loaded.get("source_locations", {}),
+        "review_report": loaded.get("review_report"),
+        "review_status": loaded.get("review_report", {}).get("status") if loaded.get("review_report") else None,
+        "artifacts": {item.get("kind"): item for item in loaded.get("artifacts", [])},
+        # Keep a repeated run response equivalent to a fresh run response:
+        # quiz artifacts and their coverage report remain available for
+        # audit clients without another generation call.
+        "quiz_artifacts": content_payload.get("quiz_artifacts") or quiz_payload.get("quiz_artifacts", []),
+        "quiz_coverage": content_payload.get("quiz_coverage") or quiz_payload.get("quiz_coverage"),
+        "content_artifact_path": content_row.get("path"),
+        "quiz_artifact_path": quiz_row.get("path"),
+        "fact_check_summary": loaded.get("fact_check_summary"),
+        "fact_check_artifact_path": fact_check_row.get("path"),
+        "interactive_component_summary": loaded.get("interactive_component_summary"),
+        "interactive_component_artifact_path": interactive_component_row.get("path"),
+        "blueprint_loop": loaded.get("blueprint_loop"),
+        "content_loop": loaded.get("content_loop"),
+    }
+
+
 @router.post("/api/runs")
 def create_run(request: RunRequest) -> dict[str, Any]:
     try:
         selected_profile = validate_prompt_profile(request.prompt_profile)
     except (OSError, ValueError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        logger.exception("Cannot load requested prompt profile")
+        raise HTTPException(status_code=422, detail="Prompt profile not found or unavailable") from exc
     repo = repository()
     try:
         book = _book_for_run(repo, request.book_id)
@@ -368,65 +431,24 @@ def create_run(request: RunRequest) -> dict[str, Any]:
         try:
             existing = repo.get_run(run_id)
             if existing and existing.get("status") in {"running", "stopping"}:
-                return {"status": "running", "run_id": run_id, "run": existing, "progress": (existing.get("metadata") or {}).get("progress")}
+                return _normalize_run_response({"status": "running", "run": existing})
             if existing and existing.get("status") == "succeeded":
                 loaded = load_run_payload(repo, run_id)
-                return loaded or {"status": "succeeded", "run_id": run_id, "run": existing}
+                return _normalize_run_response(_stored_run_response(loaded) if loaded else {"status": "succeeded", "run": existing})
             if existing:
                 run_id = new_run_id(safe_run_id(run_id))
-            repo.create_run(book["book_id"], run_id=run_id, metadata={"prompt_profile": selected_profile, "progress": {"stage": "queued", "label": "等待开始", "completed": 0, "total": len(_RUN_STAGES), "status": "queued"}})
-            created = repo.get_run(run_id)
+            created = repo.create_run(book["book_id"], run_id=run_id, metadata={
+                "prompt_profile": selected_profile, "progress": {"stage": "queued", "label": "等待开始",
+                "completed": 0, "total": len(_RUN_STAGES), "status": "queued"}})
         finally:
             repo.close()
         with _run_controls_lock:
             _run_controls[run_id] = RunControl(run_id)
         _run_executor.submit(_background_run, book, run_id)
-        return {"status": "running", "run_id": run_id, "run": created, "progress": (created or {}).get("metadata", {}).get("progress")}
+        return _normalize_run_response({"status": "running", "run": created})
     execution = _execute_run(book=book, requested_run_id=request.run_id, prompt_profile=selected_profile)
-    if execution.get("stored"):
-        loaded = execution["payload"]
-        content_row = next(
-            (item for item in loaded.get("artifacts", []) if item.get("kind") == "content"),
-            None,
-        ) or {}
-        content_payload = _read_artifact_payload(content_row.get("path")) or {}
-        quiz_row = next(
-            (item for item in loaded.get("artifacts", []) if item.get("kind") == "quiz"),
-            None,
-        ) or {}
-        quiz_payload = _read_artifact_payload(quiz_row.get("path")) or {}
-        fact_check_row = next(
-            (item for item in loaded.get("artifacts", []) if item.get("kind") == "fact_check"),
-            None,
-        ) or {}
-        interactive_component_row = next(
-            (item for item in loaded.get("artifacts", []) if item.get("kind") == "interactive_component"),
-            None,
-        ) or {}
-        return {
-            "status": "ok" if loaded.get("run", {}).get("status") == "succeeded" else loaded.get("status", "error"),
-            "run": loaded.get("run"),
-            "document": loaded.get("document"),
-            "document_id": loaded.get("document_record", {}).get("document_id"),
-            "source_locations": loaded.get("source_locations", {}),
-            "review_report": loaded.get("review_report"),
-            "review_status": loaded.get("review_report", {}).get("status") if loaded.get("review_report") else None,
-            "artifacts": {item.get("kind"): item for item in loaded.get("artifacts", [])},
-            # Keep a repeated run response equivalent to a fresh run response:
-            # quiz artifacts and their coverage report remain available for
-            # audit clients without another generation call.
-            "quiz_artifacts": content_payload.get("quiz_artifacts") or quiz_payload.get("quiz_artifacts", []),
-            "quiz_coverage": content_payload.get("quiz_coverage") or quiz_payload.get("quiz_coverage"),
-            "content_artifact_path": content_row.get("path"),
-            "quiz_artifact_path": quiz_row.get("path"),
-            "fact_check_summary": loaded.get("fact_check_summary"),
-            "fact_check_artifact_path": fact_check_row.get("path"),
-            "interactive_component_summary": loaded.get("interactive_component_summary"),
-            "interactive_component_artifact_path": interactive_component_row.get("path"),
-            "blueprint_loop": loaded.get("blueprint_loop"),
-            "content_loop": loaded.get("content_loop"),
-        }
-    return _run_response_from_state(execution["result"], execution["state"])
+    response = _stored_run_response(execution["payload"]) if execution.get("stored") else _run_response_from_state(execution["result"], execution["state"])
+    return _normalize_run_response(response)
 
 
 @router.post("/api/runs/{run_id}/stop")
@@ -464,15 +486,9 @@ def get_run(run_id: str) -> dict[str, Any]:
             raise HTTPException(status_code=404, detail=f"未找到运行：{run_id}")
         payload["run_id"] = run_id
         payload["book_id"] = (payload.get("run") or {}).get("book_id")
-        content_row = next(
-            (item for item in payload.get("artifacts", []) if item.get("kind") == "content"),
-            None,
-        ) or {}
+        content_row = _artifact_row(payload.get("artifacts", []), 'content') or {}
         content_payload = _read_artifact_payload(content_row.get("path")) or {}
-        quiz_row = next(
-            (item for item in payload.get("artifacts", []) if item.get("kind") == "quiz"),
-            None,
-        ) or {}
+        quiz_row = _artifact_row(payload.get("artifacts", []), 'quiz') or {}
         quiz_payload = _read_artifact_payload(quiz_row.get("path")) or {}
         payload["quiz_artifacts"] = content_payload.get("quiz_artifacts") or quiz_payload.get("quiz_artifacts", [])
         payload["quiz_coverage"] = content_payload.get("quiz_coverage") or quiz_payload.get("quiz_coverage")
@@ -492,10 +508,7 @@ def get_run_fact_check(run_id: str) -> dict[str, Any]:
         loaded = load_run_payload(repo, run_id)
         if not loaded:
             raise HTTPException(status_code=404, detail=f"未找到运行：{run_id}")
-        row = next(
-            (item for item in loaded.get("artifacts", []) if item.get("kind") == "fact_check"),
-            None,
-        )
+        row = _artifact_row(loaded.get("artifacts", []), 'fact_check')
         if not row:
             raise HTTPException(status_code=404, detail=f"该运行没有事实核查记录：{run_id}")
         artifact_payload = _read_artifact_payload(row.get("path"))
@@ -521,10 +534,7 @@ def get_run_interactive_components(run_id: str) -> dict[str, Any]:
         loaded = load_run_payload(repo, run_id)
         if not loaded:
             raise HTTPException(status_code=404, detail=f"未找到运行：{run_id}")
-        row = next(
-            (item for item in loaded.get("artifacts", []) if item.get("kind") == "interactive_component"),
-            None,
-        )
+        row = _artifact_row(loaded.get("artifacts", []), 'interactive_component')
         if not row:
             raise HTTPException(status_code=404, detail=f"该运行没有交互组件记录：{run_id}")
         artifact_payload = _read_artifact_payload(row.get("path"))

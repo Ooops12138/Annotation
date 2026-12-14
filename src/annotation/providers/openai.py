@@ -49,6 +49,7 @@ class _OpenAIBase(Generic[T]):
             raise ValueError("thinking must be 'enabled', 'disabled', or omitted")
         self.thinking = thinking
         self.capabilities = ProviderCapabilities(
+            allows_document_publication=True,
             supports_structured_output=True,
             supports_streaming=True,
             # The adapter requests portable JSON objects; strict provider-specific

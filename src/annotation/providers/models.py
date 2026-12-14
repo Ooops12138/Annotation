@@ -18,6 +18,7 @@ class ProviderCapabilities:
     supports_json_schema: bool = False
     context_window: int | None = None
     max_output_tokens: int | None = None
+    allows_document_publication: bool = False
 
 
 @dataclass(frozen=True)
