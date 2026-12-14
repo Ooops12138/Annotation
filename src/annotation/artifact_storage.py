@@ -8,7 +8,7 @@ import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 from contextlib import contextmanager
 import os
 
@@ -90,7 +90,9 @@ def run_directory(run_id: str, *, title: str = "", pdf_path: str = "") -> Path:
         directory = STORAGE_DIR / "artifacts" / "runs" / name
         directory.mkdir(parents=True, exist_ok=True)
         atomic_json(index_path(run_id), {"run_id": run_id, "directory": name})
-        update_run_info(run_id, title=label, pdf_path=pdf_path, created_at=now.isoformat(), status="created")
+        # Stable identity also marks the diagnostic archive boundary; no runtime status lives here.
+        atomic_json(directory / "run-info.json", {"run_id": run_id, "title": label,
+                    "pdf_path": pdf_path, "created_at": now.isoformat()})
         return directory
 
 
@@ -104,14 +106,32 @@ def artifact_directory(run_id: str, kind: str, root: str | Path | None = None) -
     return directory / "results" / kind
 
 
-def update_run_info(run_id: str, **updates: Any) -> None:
+def write_run_projection(run: Mapping[str, Any], *, book: Mapping[str, Any] | None = None) -> None:
+    """Render committed SQLite state; repeated identical projections do not write."""
+    run_id = str(run["run_id"])
+    metadata = run.get("metadata") or {}
+    progress = metadata.get("progress") or {}
+    book = book or {}
     with _lock:
-        directory = find_run_directory(run_id) or run_directory(run_id)
+        directory = find_run_directory(run_id) or run_directory(
+            run_id, title=metadata.get("title") or book.get("title") or "",
+            pdf_path=metadata.get("pdf_path") or book.get("stored_path") or "")
         path = directory / "run-info.json"
-        info = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"run_id": run_id}
-        info.update(updates)
-        info["updated_at"] = datetime.now(timezone.utc).isoformat()
-        atomic_json(path, info)
+        info = {
+            "run_id": run_id, "title": metadata.get("title") or book.get("title") or "运行",
+            "pdf_path": metadata.get("pdf_path") or book.get("stored_path") or "",
+            "created_at": run.get("started_at", ""), "status": run["status"],
+            "stage": progress.get("stage", ""), "provider": run.get("provider", ""),
+            "model": run.get("model", ""), "paths": metadata.get("paths") or {},
+            "progress": progress, "errors": [run["error"]] if run.get("error") else [],
+        }
+        try:
+            previous = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        except (OSError, ValueError):
+            previous = {}
+        if info != {key: value for key, value in previous.items() if key != "updated_at"}:
+            info["updated_at"] = datetime.now(timezone.utc).isoformat()
+            atomic_json(path, info)
         lines = [f"# {str(info.get('title', '运行')).replace(chr(10), ' ')}", "",
                  f"- 运行 ID：`{run_id}`", f"- 创建时间：{info.get('created_at', '')}",
                  f"- 状态：{info.get('status', '')}", f"- 当前阶段：{info.get('stage', '')}",
@@ -129,4 +149,7 @@ def update_run_info(run_id: str, **updates: Any) -> None:
                 lines.append(f"- {key}：[{target.as_posix()}](<{target.as_posix()}>)")
         if info.get("errors"):
             lines.extend(["", "错误：", *[f"- {error}" for error in info["errors"]]])
-        (directory / "README.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        readme = directory / "README.md"
+        text = "\n".join(lines) + "\n"
+        if not readme.exists() or readme.read_text(encoding="utf-8") != text:
+            readme.write_text(text, encoding="utf-8")

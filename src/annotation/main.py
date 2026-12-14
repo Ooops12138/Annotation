@@ -3,6 +3,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from annotation.api.routes import router
+from annotation.run_state import update_run_progress
 
 @asynccontextmanager
 async def lifespan(app):
@@ -11,11 +12,8 @@ async def lifespan(app):
     try:
         for run in repo.list_runs():
             if run["status"] in {"running", "stopping"}:
-                metadata = dict(run.get("metadata") or {})
-                progress = dict(metadata.get("progress") or {})
-                progress["status"] = "interrupted"
-                repo.update_run(run["run_id"], status="interrupted", error="execution_process_exited",
-                                metadata={**metadata, "progress": progress})
+                update_run_progress(repo, run["run_id"], status="interrupted",
+                                    error="execution_process_exited")
     finally:
         repo.close()
     yield

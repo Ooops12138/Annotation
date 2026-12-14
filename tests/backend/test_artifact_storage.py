@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from annotation.artifact_storage import run_directory, find_run_directory, execution_lock, update_run_info
+from annotation.artifact_storage import run_directory, find_run_directory, execution_lock
 from annotation.config import STORAGE_DIR, PROJECT_ROOT
 from annotation.persistence import PersistenceRepository
 from annotation.prompt_archive import write_artifact_json, read_artifact_json
@@ -41,7 +41,9 @@ def test_readable_run_directory_is_stable_across_processes():
     assert run_id in directory.name
     assert run_directory(run_id, title="different") == directory
     assert find_run_directory(run_id) == directory
-    update_run_info(run_id, status="interrupted", stage="content", errors=["test reason"])
+    with PersistenceRepository() as repo:
+        repo.create_run(run_id=run_id, metadata={"title": "高等数学"})
+        repo.update_run(run_id, status="interrupted", progress={"stage": "content"}, error="test reason")
     assert "interrupted" in (directory / "README.md").read_text(encoding="utf-8")
     result = subprocess.run([sys.executable, "-c",
         "from annotation.artifact_storage import run_directory; import sys; print(run_directory(sys.argv[1]))", run_id],

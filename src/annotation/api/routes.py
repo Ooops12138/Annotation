@@ -36,6 +36,7 @@ from annotation.workflow import run_minimal_workflow
 from annotation.workflow.control import RunControl, RunStopped
 from annotation.workflow.checkpoints import resumable_checkpoint
 from annotation.prompt_archive import read_artifact_json
+from annotation.run_state import RUN_STAGES as _RUN_STAGES, publish_run_progress, update_run_progress
 
 
 router = APIRouter()
@@ -51,14 +52,6 @@ class RunRequest(BaseModel):
 _run_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="annotation-run")
 _run_controls: dict[str, RunControl] = {}
 _run_controls_lock = threading.RLock()
-_RUN_STAGES = {
-    "ingest": "读取教材", "prepare_blueprint": "理解教材结构", "hierarchical_blueprint": "整理学习蓝图",
-    "plan_content_tasks": "规划知识单元", "prepare_content_tools": "准备教材检索工具",
-    "content_reflection_loops": "生成并检查讲解", "generate_quiz_artifacts": "生成练习",
-    "fact_check_artifacts": "核对关键事实", "interactive_component_loop": "准备互动内容",
-    "assemble_document_ir": "装配学习文档", "validate_document_ir": "检查文档结构",
-    "review": "完成质量检查", "assemble": "发布学习文档",
-}
 
 
 def _safe_run_id(value: str) -> str:
@@ -190,10 +183,7 @@ def _execute_run(*, book: dict[str, Any], requested_run_id: str | None = None, o
                 config_version=provider.config_version,
             )
         except Exception as exc:
-            failed = repo.get_run(run_id) or {}
-            progress = dict((failed.get("metadata") or {}).get("progress") or {})
-            progress["status"] = "failed"
-            repo.update_run(run_id, status="failed", error=str(exc), metadata={**(failed.get("metadata") or {}), "progress": progress})
+            update_run_progress(repo, run_id, status="failed", error=str(exc))
             raise HTTPException(status_code=500, detail=f"模型配置失败：{exc}") from exc
 
         try:
@@ -209,7 +199,8 @@ def _execute_run(*, book: dict[str, Any], requested_run_id: str | None = None, o
                 pdf_path=book["stored_path"],
                 run_title=book.get("title") or book.get("original_filename"),
                 document_id=logical_document_id,
-                progress_callback=lambda stage, snapshot, phase: _publish_run_progress(repo, run_id, stage, snapshot, phase),
+                progress_callback=lambda stage, snapshot, phase: publish_run_progress(repo, run_id, stage, snapshot, phase),
+                run_repository=repo,
                 run_control=run_control,
                 resume_checkpoint=resume_checkpoint,
                 prompt_profile=(existing.get("metadata") or {}).get("prompt_profile") if existing else prompt_profile,
@@ -219,65 +210,35 @@ def _execute_run(*, book: dict[str, Any], requested_run_id: str | None = None, o
                 if run_control:
                     run_control.raise_if_stopped()
                     run_control.committing = True
-                last_progress = ((repo.get_run(run_id) or {}).get("metadata") or {}).get("progress") or {}
                 result = persist_workflow_result(
                     repo, book=book, state=state, origin=origin,
                     publish_document=getattr(provider, "profile", "live") == "live",
                 )
-            finished = repo.get_run(run_id) or {}
-            progress = dict(last_progress)
-            progress["status"] = result["run"].get("status", "succeeded")
-            if progress["status"] == "succeeded":
+            progress = {}
+            if result["run"].get("status") == "succeeded":
                 progress.update({"completed": len(_RUN_STAGES), "total": len(_RUN_STAGES)})
-            repo.update_run(run_id, metadata={**(finished.get("metadata") or {}), "progress": progress})
+            update_run_progress(repo, run_id, progress)
             result["run"] = repo.get_run(run_id)
             return {"stored": False, "state": state, "result": result}
         except RunStopped as exc:
-            stopped = repo.get_run(run_id) or {}
-            progress = dict((stopped.get("metadata") or {}).get("progress") or {})
-            progress.update({"status": "cancelled", "stop_reason": str(exc)})
-            repo.update_run(run_id, status="cancelled", error=str(exc), metadata={**(stopped.get("metadata") or {}), "progress": progress})
+            update_run_progress(repo, run_id, {"stop_reason": str(exc)},
+                                status="cancelled", error=str(exc))
             return {"stored": False, "state": {"run_id": run_id, "workflow_status": "cancelled"}, "result": {"run": repo.get_run(run_id), "artifacts": {}}}
         except HTTPException:
             raise
         except Exception as exc:
-            failed = repo.get_run(run_id) or {}
-            progress = dict((failed.get("metadata") or {}).get("progress") or {})
-            progress["status"] = "failed"
-            repo.update_run(run_id, status="failed", error=str(exc), metadata={**(failed.get("metadata") or {}), "progress": progress})
+            update_run_progress(repo, run_id, status="failed", error=str(exc))
             raise HTTPException(status_code=500, detail=f"工作流运行失败：{exc}") from exc
     finally:
         repo.close()
 
 
-def _publish_run_progress(repo: Any, run_id: str, stage: str, state: dict[str, Any], phase: str) -> None:
-    """Persist the small learner-facing projection; workflow artifacts remain separate."""
-    if stage not in _RUN_STAGES:
-        return
-    run = repo.get_run(run_id) or {}
-    if run.get("status") in {"stopping", "cancelled"}:
-        return
-    metadata = run.get("metadata") or {}
-    previous = metadata.get("progress") or {}
-    stage_index = list(_RUN_STAGES).index(stage)
-    completed = max(int(previous.get("completed", 0)), stage_index + int(phase == "completed"))
-    repo.update_run(run_id, metadata={
-        "progress": {
-            "stage": stage,
-            "label": _RUN_STAGES.get(stage, "处理生成步骤"),
-            "completed": completed,
-            "total": len(_RUN_STAGES),
-            "status": "running",
-            "phase": phase,
-        }
-    })
-
-
-def _background_run(book: dict[str, Any], run_id: str) -> None:
+def _background_run(book: dict[str, Any], run_id: str, source_run_id: str | None = None) -> None:
     with _run_controls_lock:
         control = _run_controls.get(run_id)
     try:
-        _execute_run(book=book, requested_run_id=run_id, allow_existing_running=True, run_control=control)
+        _execute_run(book=book, requested_run_id=run_id, allow_existing_running=True, run_control=control,
+                     origin="resume" if source_run_id else "workflow", resume_from_run_id=source_run_id)
     except Exception:
         # _execute_run records terminal failure; the worker must not surface
         # an unhandled exception to the server process.
@@ -305,28 +266,13 @@ def resume_run(run_id: str) -> dict[str, Any]:
         with _run_controls_lock:
             if run_id in _run_controls:
                 raise HTTPException(status_code=409, detail="运行正在进行")
-            metadata = dict(source.get("metadata") or {})
-            progress = dict(metadata.get("progress") or {})
-            progress.pop("stop_reason", None)
-            progress.update(status="running", phase="resuming")
-            repo.update_run(run_id, status="running", metadata={**metadata, "progress": progress})
+            update_run_progress(repo, run_id, {"phase": "resuming"}, status="running",
+                                clear_progress_keys=("stop_reason", "stop_requested"))
             _run_controls[run_id] = control
-        _run_executor.submit(_background_resume_run, book, run_id, run_id)
+        _run_executor.submit(_background_run, book, run_id, run_id)
         return {"status": "running", "run_id": run_id}
     finally:
         repo.close()
-
-
-def _background_resume_run(book: dict[str, Any], run_id: str, source_run_id: str) -> None:
-    with _run_controls_lock:
-        control = _run_controls.get(run_id)
-    try:
-        _execute_run(book=book, requested_run_id=run_id, origin="resume", allow_existing_running=True, run_control=control, resume_from_run_id=source_run_id)
-    except Exception:
-        return
-    finally:
-        with _run_controls_lock:
-            _run_controls.pop(run_id, None)
 
 
 @router.get("/health")
@@ -504,10 +450,7 @@ def stop_run(run_id: str) -> dict[str, Any]:
             run = repo.get_run(run_id)
             if control.committing or run["status"] not in {"running", "stopping"}:
                 return {"status": run["status"], "run_id": run_id, "run": run, "stop_requested": False}
-            metadata = dict(run.get("metadata") or {})
-            progress = dict(metadata.get("progress") or {})
-            progress.update({"status": "stopping", "stop_requested": True})
-            updated = repo.update_run(run_id, status="stopping", metadata={**metadata, "progress": progress})
+            updated = update_run_progress(repo, run_id, {"stop_requested": True}, status="stopping")
             control.request_stop()
             return {"status": "stopping", "run_id": run_id, "run": updated, "stop_requested": True}
     finally:

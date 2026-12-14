@@ -1,8 +1,7 @@
 """Filesystem snapshots for completed workflow runs.
 
-The workflow remains usable without a database (which keeps the graph easy to
-test), but every completed run also gets immutable JSON snapshots.  The API
-indexes these snapshots in SQLite and uses the paths below for later reads.
+Immutable JSON snapshots describe workflow output. SQLite owns run status;
+these writers do not update runtime status or its filesystem projections.
 """
 
 from __future__ import annotations
@@ -13,7 +12,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from annotation.config import STORAGE_DIR
-from annotation.artifact_storage import artifact_directory, update_run_info
+from annotation.artifact_storage import artifact_directory
 from annotation.prompt_archive import write_artifact_json
 
 
@@ -368,11 +367,6 @@ def write_run_manifest(
         manifest["interactive_component_summary"] = interactive_component_summary
     path = _immutable_path(artifact_directory(run_id, "manifest", root) / ("run.json" if root is not None else "manifest.json"))
     written = _write_json(path, manifest)
-    if root is None:
-        source = state.get("source_document")
-        update_run_info(run_id, status=state.get("workflow_status", "completed"),
-                        paths={**manifest["paths"], "manifest": str(written.resolve())},
-                        errors=manifest["errors"], **{key: state.get("provider_metadata", {}).get(key, "") for key in ("provider", "model")})
     return written
 
 

@@ -40,7 +40,10 @@ from annotation.workflow.models import WorkflowState
 from annotation.prompt_loader import prompt_profile_scope, validate_prompt_profile
 from annotation.workflow.persistence import persist_workflow_snapshots
 from annotation.workflow.helpers import default_pdf
-from annotation.artifact_storage import run_directory, update_run_info, execution_lock
+from annotation.artifact_storage import run_directory, execution_lock
+from annotation.persistence import PersistenceRepository
+from annotation.run_state import (publish_run_progress, update_run_progress,
+                                  workflow_run_metadata, workflow_run_status)
 
 
 NODES = {
@@ -160,7 +163,6 @@ def tracked_node(
     runtime: Runtime[RunResources],
 ) -> dict[str, Any]:
     if ctx.run_control and ctx.run_control.stop_requested:
-        update_run_info(state["run_id"], status="interrupted", stage=name)
         interrupt({"reason": "user_requested_stop", "stage": name})
         ctx.run_control.raise_if_stopped()
     if progress_callback:
@@ -169,13 +171,10 @@ def tracked_node(
         with prompt_profile_scope(state.get("prompt_profile")):
             update = _invoke_node(ctx, node, state, runtime)
     except RunStopped:
-        update_run_info(state["run_id"], status="interrupted", stage=name)
         interrupt({"reason": "user_requested_stop", "stage": name})
         raise
     except Exception as exc:
-        update_run_info(state["run_id"], status="failed", stage=name, errors=[str(exc)])
         raise
-    update_run_info(state["run_id"], stage=name, status="running")
     if progress_callback:
         progress_callback(name, {**state, **update}, "completed")
     return update
@@ -266,64 +265,95 @@ def run_minimal_workflow(
     resume_checkpoint: dict[str, Any] | None = None,
     prompt_profile: str | None = None,
     run_title: str | None = None,
+    run_repository: PersistenceRepository | None = None,
 ) -> WorkflowState:
     source_path = str(pdf_path or default_pdf())
-    directory = run_directory(run_id, title=run_title or "", pdf_path=source_path)
-    update_run_info(run_id, pdf_path=source_path, status="running")
     if resume_checkpoint and resume_checkpoint.get("run_id") != run_id:
         raise ValueError("native resume must keep the original run_id")
-    initial: WorkflowState = {
-        "run_id": run_id,
-        "prompt_profile": validate_prompt_profile(prompt_profile),
-    }
-    if blueprint:
-        initial.update(blueprint=blueprint, blueprint_preloaded=True)
-    if pdf_path:
-        initial["pdf_path"] = str(pdf_path)
-    if document_id:
-        initial["document_id"] = document_id
-    config = {"configurable": {"thread_id": f"{run_id}:{uuid.uuid4().hex}"}}
-    root = run_control.root if run_control else None
-    with (
-        execution_lock(directory),
-        workflow_checkpointer(run_id, root) as checkpointer,
-        RunResources() as resources,
-    ):
-        graph = build_minimal_graph(
-            provider,
-            progress_callback=progress_callback,
-            run_control=run_control,
-            blueprint_max_attempts=blueprint_max_attempts,
-            content_reflection_max_attempts=content_reflection_max_attempts,
-            fact_check_max_corrections=fact_check_max_corrections,
-            fact_check_max_claims_per_unit=fact_check_max_claims_per_unit,
-            fact_check_web_enabled=fact_check_web_enabled,
-            interactive_component_max_attempts=interactive_component_max_attempts,
-            interactive_component_sandbox_runner=interactive_component_sandbox_runner,
-            checkpointer=checkpointer,
-        )
-        if resume_checkpoint:
-            config = resume_checkpoint["config"]
-            snapshot = graph.get_state(config)
-            validate_prompt_profile(snapshot.values.get("prompt_profile"))
-            if not snapshot.next and snapshot.values.get('content_loop_status') in {'failed','blocked'}:
-                # Terminal diagnostic nodes have no pending next step. Re-enter the
-                # failed stage; accepted tasks are validated from the task store.
-                config = graph.update_state(config,{'errors':[], 'workflow_status':'',
-                    'content_loop_status':''},as_node='prepare_content_tools')
-                snapshot = graph.get_state(config)
-            value = (
-                Command(resume=True)
-                if any(task.interrupts for task in snapshot.tasks)
-                else None
-            )
-        else:
-            value = initial
-        state = graph.invoke(value, config, context=resources, durability="sync")
-        if state.get("__interrupt__"):
-            update_run_info(run_id, status="interrupted")
-            raise RunStopped("user_requested_stop")
-        if run_control:
-            run_control.raise_if_stopped()
-        persist_workflow_snapshots(state)
-        return state
+    directory = run_directory(run_id, title=run_title or "", pdf_path=source_path)
+    with execution_lock(directory):
+        owned_repository = run_repository is None
+        repo = run_repository if run_repository is not None else PersistenceRepository()
+        try:
+            metadata = {"title": run_title or Path(source_path).stem, "pdf_path": source_path,
+                        "prompt_profile": prompt_profile}
+            repo.create_run(run_id=run_id, metadata=metadata)
+            update_run_progress(repo, run_id, metadata=metadata,
+                                status="running" if owned_repository else None,
+                                clear_progress_keys=("stop_reason", "stop_requested"))
+            directory = run_directory(run_id, title=metadata["title"], pdf_path=source_path)
+
+            def progress(stage, snapshot, phase):
+                publish_run_progress(repo, run_id, stage, snapshot, phase)
+                if progress_callback:
+                    progress_callback(stage, snapshot, phase)
+
+            initial: WorkflowState = {
+                "run_id": run_id,
+                "prompt_profile": validate_prompt_profile(prompt_profile),
+            }
+            if blueprint:
+                initial.update(blueprint=blueprint, blueprint_preloaded=True)
+            if pdf_path:
+                initial["pdf_path"] = str(pdf_path)
+            if document_id:
+                initial["document_id"] = document_id
+            config = {"configurable": {"thread_id": f"{run_id}:{uuid.uuid4().hex}"}}
+            root = run_control.root if run_control else None
+            with (
+                workflow_checkpointer(run_id, root) as checkpointer,
+                RunResources() as resources,
+            ):
+                graph = build_minimal_graph(
+                    provider,
+                    progress_callback=progress,
+                    run_control=run_control,
+                    blueprint_max_attempts=blueprint_max_attempts,
+                    content_reflection_max_attempts=content_reflection_max_attempts,
+                    fact_check_max_corrections=fact_check_max_corrections,
+                    fact_check_max_claims_per_unit=fact_check_max_claims_per_unit,
+                    fact_check_web_enabled=fact_check_web_enabled,
+                    interactive_component_max_attempts=interactive_component_max_attempts,
+                    interactive_component_sandbox_runner=interactive_component_sandbox_runner,
+                    checkpointer=checkpointer,
+                )
+                if resume_checkpoint:
+                    config = resume_checkpoint["config"]
+                    snapshot = graph.get_state(config)
+                    validate_prompt_profile(snapshot.values.get("prompt_profile"))
+                    if not snapshot.next and snapshot.values.get('content_loop_status') in {'failed','blocked'}:
+                        # Terminal diagnostic nodes have no pending next step. Re-enter the
+                        # failed stage; accepted tasks are validated from the task store.
+                        config = graph.update_state(config,{'errors':[], 'workflow_status':'',
+                            'content_loop_status':''},as_node='prepare_content_tools')
+                        snapshot = graph.get_state(config)
+                    value = (
+                        Command(resume=True)
+                        if any(task.interrupts for task in snapshot.tasks)
+                        else None
+                    )
+                else:
+                    value = initial
+                state = graph.invoke(value, config, context=resources, durability="sync")
+                if state.get("__interrupt__"):
+                    raise RunStopped("user_requested_stop")
+                if run_control:
+                    run_control.raise_if_stopped()
+                persist_workflow_snapshots(state)
+                update_run_progress(repo, run_id, metadata=workflow_run_metadata(state),
+                                    status=workflow_run_status(state) if owned_repository else None,
+                                    provider=state.get("provider_metadata", {}).get("provider"),
+                                    model=state.get("provider_metadata", {}).get("model"))
+                return state
+        except RunStopped as exc:
+            if owned_repository:
+                update_run_progress(repo, run_id, {"stop_reason": str(exc)},
+                                    status="cancelled", error=str(exc))
+            raise
+        except Exception as exc:
+            if owned_repository:
+                update_run_progress(repo, run_id, status="failed", error=str(exc))
+            raise
+        finally:
+            if owned_repository:
+                repo.close()

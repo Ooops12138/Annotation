@@ -388,7 +388,10 @@ class PersistenceRepository:
                 """,
                 (identifier, book_id, status, provider, model, config_version, origin, started, _json(metadata)),
             )
-            return _row_dict(connection.execute("SELECT * FROM runs WHERE run_id = ?", (identifier,)).fetchone())
+            run = _row_dict(connection.execute("SELECT * FROM runs WHERE run_id = ?", (identifier,)).fetchone())
+        from annotation.run_state import project_run
+        project_run(self, identifier)
+        return run
 
     def update_run(
         self,
@@ -402,32 +405,51 @@ class PersistenceRepository:
         finished_at: str | None = None,
         error: str | None = None,
         metadata: Mapping[str, Any] | None = None,
+        progress: Mapping[str, Any] | None = None,
+        merge_metadata: bool = False,
+        clear_progress_keys: tuple[str, ...] = (),
+        expected_statuses: set[str] | None = None,
     ) -> dict[str, Any]:
-        updates: dict[str, Any] = {}
-        for key, value in (("status", status), ("provider", provider), ("model", model),
-                           ("config_version", config_version), ("origin", origin),
-                           ("finished_at", finished_at), ("error", error)):
-            if value is not None:
-                updates[key] = value
-        if metadata is not None:
-            updates["metadata_json"] = _json(metadata)
-        if status == "running":
-            # A native checkpoint resumes the same run after a terminal state.
-            updates.setdefault("error", None)
-            updates.setdefault("finished_at", None)
-        if status in {"succeeded", "blocked", "failed", "cancelled", "interrupted"} and finished_at is None:
-            updates["finished_at"] = _utc_now()
-        if not updates:
-            found = self.get_run(run_id)
-            if not found:
-                raise KeyError(f"Unknown run: {run_id}")
-            return found
         with self._transaction() as connection:
-            if not connection.execute("SELECT 1 FROM runs WHERE run_id = ?", (run_id,)).fetchone():
+            row = connection.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+            if row is None:
                 raise KeyError(f"Unknown run: {run_id}")
-            assignments = ", ".join(f"{key} = ?" for key in updates)
-            connection.execute(f"UPDATE runs SET {assignments} WHERE run_id = ?", (*updates.values(), run_id))
-            return _row_dict(connection.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone())
+            current = _row_dict(row)
+            if expected_statuses is not None and current["status"] not in expected_statuses:
+                return current
+            updates = {key: value for key, value in (
+                ("status", status), ("provider", provider), ("model", model),
+                ("config_version", config_version), ("origin", origin),
+                ("finished_at", finished_at), ("error", error),
+            ) if value is not None}
+            if status == "running":
+                updates.setdefault("error", None)
+                updates.setdefault("finished_at", None)
+            if status in {"succeeded", "blocked", "failed", "cancelled", "interrupted"} and finished_at is None:
+                updates["finished_at"] = _utc_now()
+            if metadata is not None or progress is not None or clear_progress_keys or status is not None:
+                values = dict(current.get("metadata") or {}) if merge_metadata or metadata is None else {}
+                values.update(metadata or {})
+                previous_progress = dict(values.get("progress") or {})
+                if progress is not None:
+                    completed = max(int(previous_progress.get("completed", 0)), int(progress.get("completed", 0)))
+                    previous_progress.update(progress)
+                    if "completed" in previous_progress:
+                        previous_progress["completed"] = completed
+                for key in clear_progress_keys:
+                    previous_progress.pop(key, None)
+                if status is not None:
+                    previous_progress["status"] = status
+                if previous_progress or progress is not None:
+                    values["progress"] = previous_progress
+                updates["metadata_json"] = _json(values)
+            if updates:
+                assignments = ", ".join(f"{key} = ?" for key in updates)
+                connection.execute(f"UPDATE runs SET {assignments} WHERE run_id = ?", (*updates.values(), run_id))
+            run = _row_dict(connection.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone())
+        from annotation.run_state import project_run
+        project_run(self, run_id)
+        return run
 
     def get_run(self, run_id: str) -> dict[str, Any] | None:
         return self._read_one("SELECT * FROM runs WHERE run_id = ?", (run_id,))

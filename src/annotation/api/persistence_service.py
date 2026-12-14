@@ -17,6 +17,8 @@ from annotation.persistence import DEFAULT_DATABASE_PATH, PersistenceRepository,
 from annotation.retrieval import index_source_blocks
 
 
+from annotation.run_state import workflow_run_status, workflow_run_metadata
+
 logger = logging.getLogger(__name__)
 
 _ready_lock = Lock()
@@ -300,12 +302,7 @@ def persist_workflow_result(
         workflow_status, blueprint_loop_status, content_loop_status,
         str(state.get("fact_check_status") or (fact_check_compact_summary or {}).get("final_status") or ""),
     }
-    terminal_status = (
-        "failed" if "failed" in stage_statuses
-        else "blocked" if "blocked" in stage_statuses
-        else "failed" if state.get("errors")
-        else "succeeded"
-    )
+    terminal_status = workflow_run_status(state, required_statuses=stage_statuses)
     effective_status = _effective_document_status(
         document.status if document is not None else None,
         report.status if report is not None else None,
@@ -314,6 +311,8 @@ def persist_workflow_result(
         # Normalize before registering the document artifact too, so the
         # artifact index and document-version projection cannot disagree.
         document.status = effective_status
+
+    repo.update_run(run_id, metadata=workflow_run_metadata(state), merge_metadata=True)
 
     # Backfill inexpensive ingestion measurements for books registered before
     # parsing (for example the bundled seed PDF).
@@ -338,10 +337,10 @@ def persist_workflow_result(
     # A blocked content or Blueprint quality loop, or a technical failure, is a
     # complete run even though it intentionally has no learner document/version
     # to publish.
-    if document is None or report is None or terminal_status in {"blocked", "failed"}:
+    if document is None or report is None or stage_statuses & {"blocked", "failed"} or state.get("errors"):
         incomplete = [label for label, value in (("最终文档缺失", document), ("最终审核缺失", report)) if value is None]
         run = repo.update_run(
-            run_id,
+            run_id, merge_metadata=True,
             status="blocked" if terminal_status == "blocked" else "failed",
             provider=str(state.get("provider_metadata", {}).get("provider", "")),
             model=str(state.get("provider_metadata", {}).get("model", "")),
@@ -364,8 +363,8 @@ def persist_workflow_result(
         # Offline/mock runs are useful for tests and local previews, but must
         # not replace the last real model-generated document in the library.
         run = repo.update_run(
-            run_id,
-            status="succeeded" if not state.get("errors") else "failed",
+            run_id, merge_metadata=True,
+            status=terminal_status,
             provider=str(state.get("provider_metadata", {}).get("provider", "")),
             model=str(state.get("provider_metadata", {}).get("model", "")),
             config_version=str(state.get("provider_metadata", {}).get("config_version", "")),
@@ -413,12 +412,8 @@ def persist_workflow_result(
         },
     )
     run = repo.update_run(
-        run_id,
-        status=(
-            "blocked"
-            if report is not None and report.status == "blocked"
-            else "succeeded" if not state.get("errors") else "failed"
-        ),
+        run_id, merge_metadata=True,
+        status=terminal_status,
         provider=str(state.get("provider_metadata", {}).get("provider", "")),
         model=str(state.get("provider_metadata", {}).get("model", "")),
         config_version=str(state.get("provider_metadata", {}).get("config_version", "")),
