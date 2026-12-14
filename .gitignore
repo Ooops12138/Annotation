@@ -25,3 +25,5 @@ output/playwright/
 .DS_Store
 AGENTS.md
 devtools
+/.bench_omni/
+/.codegraph/
