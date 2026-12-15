@@ -33,6 +33,7 @@ from annotation.workflow.control import RunControl, RunStopped
 from annotation.workflow.checkpoints import resumable_checkpoint
 from annotation.prompt_archive import read_artifact_json
 from annotation.artifact_helpers import safe_run_id
+from annotation.artifact_storage import record_run_failure
 from annotation.run_state import RUN_STAGES as _RUN_STAGES, publish_run_progress, update_run_progress
 
 
@@ -165,6 +166,7 @@ def _execute_run(*, book: dict[str, Any], requested_run_id: str | None = None, o
             )
         except Exception as exc:
             logger.exception("Cannot configure provider for run %s", run_id)
+            record_run_failure(run_id, exc, stage="provider_configuration")
             update_run_progress(repo, run_id, status="failed", error="模型配置失败")
             raise HTTPException(status_code=500, detail="模型配置失败，请检查服务端日志") from exc
 
@@ -210,6 +212,7 @@ def _execute_run(*, book: dict[str, Any], requested_run_id: str | None = None, o
             raise
         except Exception as exc:
             logger.exception("Workflow execution failed for run %s", run_id)
+            record_run_failure(run_id, exc, stage="api_execution")
             update_run_progress(repo, run_id, status="failed", error="工作流运行失败")
             raise HTTPException(status_code=500, detail="工作流运行失败，请检查服务端日志") from exc
     finally:

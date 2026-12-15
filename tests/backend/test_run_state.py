@@ -153,3 +153,51 @@ def test_competing_standalone_run_cannot_change_active_run_state(tmp_path):
             with pytest.raises(ValueError, match="active"):
                 run_minimal_workflow(run_id=run_id, pdf_path=tmp_path / "book.pdf")
         assert repo.get_run(run_id) == before
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_workflow_error_diagnostics_preserve_history_and_repository_ownership(tmp_path, monkeypatch, shared):
+    from annotation.workflow import runtime
+    run_id = new_id()
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("private-generation-detail")
+
+    monkeypatch.setattr(runtime, "build_minimal_graph", lambda *args, **kwargs: SimpleNamespace(invoke=fail))
+    with PersistenceRepository() as repo:
+        repo.create_run(run_id=run_id)
+        for _ in range(2):
+            with pytest.raises(RuntimeError, match="private-generation-detail"):
+                runtime.run_minimal_workflow(run_id=run_id, pdf_path=tmp_path / "book.pdf",
+                                             run_repository=repo if shared else None)
+        assert repo.get_run(run_id)["status"] == ("running" if shared else "failed")
+    text = (find_run_directory(run_id) / "execution" / "errors.log").read_text(encoding="utf-8")
+    assert text.count("RuntimeError: private-generation-detail") == 2
+    assert "Traceback" in text
+
+
+def test_unwritable_diagnostics_preserve_original_api_failure(monkeypatch, tmp_path, caplog):
+    from annotation import artifact_storage
+    from annotation.api import routes
+    from fastapi import HTTPException
+    run_id = new_id()
+    pdf = tmp_path / "failure.pdf"
+    pdf.write_bytes(b"fixture")
+    with PersistenceRepository() as repo:
+        book = repo.register_book(pdf)
+
+    def unavailable(*args, **kwargs):
+        raise OSError("diagnostic filesystem unavailable")
+
+    def fail():
+        raise ValueError("original provider failure")
+
+    monkeypatch.setattr(artifact_storage, "run_directory", unavailable)
+    monkeypatch.setattr(routes, "create_provider_from_env", fail)
+    with pytest.raises(HTTPException) as error:
+        routes._execute_run(book=book, requested_run_id=run_id)
+    assert isinstance(error.value.__cause__, ValueError)
+    assert str(error.value.__cause__) == "original provider failure"
+    with PersistenceRepository() as repo:
+        assert repo.get_run(run_id)["status"] == "failed"
+    assert "Cannot write private diagnostics" in caplog.text

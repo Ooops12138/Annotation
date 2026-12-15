@@ -40,7 +40,7 @@ from annotation.workflow.models import WorkflowState
 from annotation.prompt_loader import prompt_profile_scope, validate_prompt_profile
 from annotation.workflow.persistence import persist_workflow_snapshots
 from annotation.workflow.helpers import default_pdf
-from annotation.artifact_storage import run_directory, execution_lock
+from annotation.artifact_storage import run_directory, execution_lock, record_run_failure
 from annotation.persistence import PersistenceRepository
 from annotation.run_state import (
     publish_run_progress,
@@ -455,6 +455,7 @@ def execute_workflow(
                 )
             raise
         except Exception as exc:
+            record_run_failure(run_id, exc, stage="workflow")
             if owned_repository:
                 update_run_progress(repo, run_id, status="failed", error=str(exc))
             raise

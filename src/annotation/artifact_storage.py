@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import threading
+import traceback
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,6 +17,19 @@ import os
 from annotation.config import STORAGE_DIR
 
 _lock = threading.RLock()
+
+
+def record_run_failure(run_id: str, exc: Exception, *, stage: str) -> None:
+    """Append private diagnostics without changing state or masking the failure."""
+    try:
+        with _lock:
+            path = run_directory(run_id) / "execution" / "errors.log"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(f"\n[{datetime.now(timezone.utc).isoformat()}] {stage}\n")
+                handle.write("".join(traceback.format_exception(exc)))
+    except Exception:
+        logging.getLogger(__name__).exception("Cannot write private diagnostics for run %s", run_id)
 
 
 @contextmanager

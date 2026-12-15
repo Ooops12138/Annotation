@@ -76,6 +76,45 @@ def test_provider_failure_does_not_leak_into_run_or_response(monkeypatch, book_d
     finally:
         repo.close()
     assert "private-api-key-and-config" in caplog.text
+    from annotation.artifact_storage import find_run_directory
+    diagnostic = find_run_directory("redacted") / "execution" / "errors.log"
+    assert "ValueError: private-api-key-and-config" in diagnostic.read_text(encoding="utf-8")
+    assert "private" not in TestClient(app).get("/api/runs/redacted").text
+
+
+@pytest.mark.parametrize("background", [False, True])
+def test_workflow_failure_is_private_but_persisted(monkeypatch, book_database, background):
+    from annotation.artifact_storage import find_run_directory
+    book, database = book_database
+    run_id = "diagnostic-workflow-" + str(background)
+    provider = SimpleNamespace(provider="test", model="test", config_version="v1")
+    monkeypatch.setattr(routes, "create_provider_from_env", lambda: provider)
+
+    def fail(**kwargs):
+        try:
+            raise ValueError("private-root-cause")
+        except ValueError as exc:
+            raise RuntimeError("private-workflow-detail") from exc
+
+    monkeypatch.setattr(routes, "run_minimal_workflow", fail)
+    client = TestClient(app)
+    if background:
+        routes._background_run(book, run_id)
+    else:
+        response = client.post("/api/runs", json={"book_id": book["book_id"], "run_id": run_id})
+        assert response.status_code == 500
+        assert "private" not in response.text
+    diagnostic = (find_run_directory(run_id) / "execution" / "errors.log").read_text(encoding="utf-8")
+    assert "Traceback" in diagnostic
+    assert "ValueError: private-root-cause" in diagnostic
+    assert "RuntimeError: private-workflow-detail" in diagnostic
+    with PersistenceRepository(database) as repo:
+        assert repo.get_run(run_id)["status"] == "failed"
+        assert "private" not in str(repo.get_run(run_id))
+    response = client.get(f"/api/runs/{run_id}")
+    assert response.status_code == 200
+    assert "private" not in response.text
+    assert client.get(f"/api/runs/{run_id}/artifacts/errors.log").status_code == 404
 
 
 def test_create_run_has_one_shape_for_new_saved_and_async(monkeypatch, book_database):
