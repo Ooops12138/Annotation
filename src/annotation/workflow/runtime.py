@@ -175,8 +175,6 @@ def tracked_node(
     except RunStopped:
         interrupt({"reason": "user_requested_stop", "stage": name})
         raise
-    except Exception as exc:
-        raise
     if progress_callback:
         progress_callback(name, {**state, **update}, "completed")
     return update

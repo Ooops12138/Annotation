@@ -5,6 +5,7 @@ import json
 import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -189,7 +190,6 @@ def _execute_run(*, book: dict[str, Any], requested_run_id: str | None = None, o
                 resume_checkpoint=resume_checkpoint,
                 prompt_profile=(existing.get("metadata") or {}).get("prompt_profile") if existing else prompt_profile,
             )
-            from contextlib import nullcontext
             with run_control.lock if run_control else nullcontext():
                 if run_control:
                     run_control.raise_if_stopped()
